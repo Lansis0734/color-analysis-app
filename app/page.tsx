@@ -1,331 +1,280 @@
 "use client";
 
-import { ChangeEvent, useEffect, useMemo, useState } from "react";
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Upload, Sparkles, User, Palette, 
+  Shirt, Scissors, CheckCircle2, 
+  ImageIcon, FileText, Image as ImageBtn
+} from 'lucide-react';
 
-type GenerationState = "before" | "loading" | "done";
-type ReportRatio = "1:1" | "3:4" | "4:3" | "9:16" | "16:9" | "2:3";
+// --- 自定义静态图标 (解决 Github 导入组件未定义报错) ---
+const GithubIcon = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.28 1.15-.28 2.35 0 3.5-.73 1.02-1.08 2.25-1 3.5 0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+    <path d="M9 18c-4.51 2-4.51-2-7-2" />
+  </svg>
+);
 
-// 比例容器映射 - 真正控制展示框比例
-const ratioFrameClassMap: Record<ReportRatio, string> = {
-  "1:1": "aspect-square", "3:4": "aspect-[3/4]", "4:3": "aspect-[4/3]",
-  "9:16": "aspect-[9/16]", "16:9": "aspect-[16/9]", "2:3": "aspect-[2/3]",
+// --- 视觉材质配置 ---
+const THEME = {
+  bg: "#EFEDE8",
+  card: "#F4F2EE",
+  accent: "#8A7BFF",
+  textMain: "#2D2C2A",
+  textSub: "#8E8A82",
+  emboss: "8px 8px 16px #d8d6d2, -8px -8px 16px #ffffff",
+  // 浅层级内凹反馈
+  inset: "inset 3px 3px 6px #d8d6d2, inset -3px -3px 6px #ffffff",
+  border: "1px solid rgba(255,255,255,0.6)"
 };
 
-const mockResults: Record<ReportRatio, { main: string; makeup: string; hairstyle: string; color: string; outfit: string }> = {
-  "1:1": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
-  "3:4": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
-  "4:3": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
-  "9:16": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
-  "16:9": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
-  "2:3": { main: "/mock-results/male-main-3x4.png", makeup: "/mock-results/male-makeup-3x4.png", hairstyle: "/mock-results/male-hairstyle-3x4.png", color: "/mock-results/male-color-3x4.png", outfit: "/mock-results/male-outfit-3x4.png" },
+// 比例数值映射
+const RATIO_VALUES = {
+  "1:1": 1, "3:4": 0.75, "4:3": 1.33,
+  "9:16": 0.56, "16:9": 1.77, "2:3": 0.66,
 };
 
-const analysisSteps = ["正在识别面部风格", "正在分析五官比例", "正在判断肤色冷暖", "正在匹配发型建议", "正在生成妆容建议", "正在匹配穿搭风格", "正在整理完整形象报告"];
-const analysisTypes = ["形象", "妆容", "发型", "色彩", "穿搭"] as const;
-const ratios: ReportRatio[] = ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3"];
+const MODULE_DATA = [
+  { id: 0, title: "形象综述", icon: <User size={14} />, advice: "轮廓清晰，适合强调骨相的简约造型。" },
+  { id: 1, title: "妆容方案", icon: <Sparkles size={14} />, advice: "建议使用雾面质感，增加面部高级感。" },
+  { id: 2, title: "发型造型", icon: <Scissors size={14} />, advice: "增加顶部蓬松度，视觉优化头脸比。" },
+  { id: 3, title: "色彩诊断", icon: <Palette size={14} />, advice: "适合低饱和度色系，如烟粉、灰蓝。" },
+  { id: 4, title: "穿搭建议", icon: <Shirt size={14} />, advice: "推荐有垂坠感的天然面料，强调线条感。" },
+];
 
-const mockAnalysis = {
-  colorType: "韩系型男 · Korean Style",
-  description: "干净利落、低饱和冷调色彩最能凸显您的清爽气质",
-  suitableColors: ["#B8A9C9", "#9FB3C8", "#A8C5B9", "#C9B8D4", "#B5C9D9"],
-  outfitTips: ["浅灰针织 + 米白衬衫", "雾霾蓝西装 + 燕麦裤", "柔紫 Polo + 浅卡其短裤"],
-  makeupTips: ["自然眉形 + 轻微修容", "清透底妆 + 局部提亮", "裸色润唇 + 定型发泥"],
-  scores: { harmony: 92, contrast: 85, saturation: 78 },
-};
+export default function AIStudioFinal() {
+  const [status, setStatus] = useState<'idle' | 'loading' | 'result'>('idle');
+  const [ratio, setRatio] = useState<keyof typeof RATIO_VALUES>("3:4");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [gender, setGender] = useState('female-soft');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-// 柔性浮雕主题 - 浅层级嵌套 + 柔和阴影
-const theme = {
-  bg: "bg-[#F2F1ED]",
-  surface: "bg-[#F7F6F2]",
-  surfaceSoft: "bg-[#ECEAE4]",
-  surfaceEmboss: "bg-gradient-to-b from-[#F9F8F5] via-[#F4F3EF] to-[#F0EFEB]",
-  textPrimary: "text-[#22211F]",
-  textSecondary: "text-[#7A766E]",
-  textMuted: "text-[#A8A49C]",
-  border: "border-[#C8C4BC]/20",
-  borderSoft: "border-[#D8D4CC]/10",
-  primary: "from-[#8A7BFF] to-[#78D5C8]",
-  primarySoft: "bg-[#8A7BFF]/8",
-  accent: "from-[#78D5C8] to-[#E7B978]",
-  accentSoft: "bg-[#78D5C8]/8",
-  // 主工作台：更明显但仍柔和的外阴影
-  shadowOuter: "shadow-[0_24px_60px_rgba(90,86,78,0.12),0_8px_20px_rgba(90,86,78,0.06)]",
-  // 内部模块：比外层更浅一层，形成卡中有卡
-  shadowInner: "shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(120,116,108,0.03)]",
-  shadowSoft: "shadow-[0_12px_32px_rgba(90,86,78,0.08),0_4px_12px_rgba(90,86,78,0.03)]",
-  // 按钮/控件：轻微实体感
-  shadowBtn: "shadow-[0_4px_12px_rgba(138,123,255,0.15),inset_0_1px_0_rgba(255,255,255,0.6)]",
-  radius: "rounded-[32px]",
-  radiusLg: "rounded-[28px]",
-  radiusMd: "rounded-[24px]",
-  radiusSm: "rounded-[20px]",
-  radiusXs: "rounded-[16px]",
-};
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const name = e.target.files?.[0]?.name.toLowerCase() || "";
+    setGender(name.includes('male') || name.includes('man') || name.includes('男') ? 'male-korean' : 'female-soft');
+    setStatus('loading');
+    setProgress(0);
+  };
 
-// 统一排版系统
-const type = {
-  title: "text-[18px] font-semibold",
-  section: "text-[13px] font-semibold",
-  body: "text-[12px]",
-  caption: "text-[11px]",
-  tag: "text-[10px]",
-  btn: "text-[12px] font-medium",
-};
+  useEffect(() => {
+    if (status === 'loading') {
+      const timer = setInterval(() => {
+        setProgress(p => {
+          if (p >= 100) {
+            clearInterval(timer);
+            setTimeout(() => setStatus('result'), 500);
+            return 100;
+          }
+          return p + 2.5;
+        });
+      }, 50);
+      return () => clearInterval(timer);
+    }
+  }, [status]);
 
-export default function Home() {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
-  const [generationState, setGenerationState] = useState<GenerationState>("before");
-  const [dragActive, setDragActive] = useState(false);
-  const [selectedRatio, setSelectedRatio] = useState<ReportRatio>("3:4");
-  const [resultUrl, setResultUrl] = useState<string | null>(null);
-  const [currentStep, setCurrentStep] = useState(0);
-
-  const uploadLabel = useMemo(() => fileName ? fileName : "支持 JPG, PNG, HEIC", [fileName]);
-  useEffect(() => { return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }; }, [previewUrl]);
-
-  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]; if (!file) return;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(file)); setFileName(file.name);
-    setGenerationState("before"); setResultUrl(null);
-  }
-  function handleDrag(e: React.DragEvent) { e.preventDefault(); e.stopPropagation(); if (e.type === "dragenter" || e.type === "dragover") setDragActive(true); else if (e.type === "dragleave") setDragActive(false); }
-  function handleDrop(e: React.DragEvent) { e.preventDefault(); e.stopPropagation(); setDragActive(false); const file = e.dataTransfer.files?.[0]; if (file && file.type.startsWith("image/")) { if (previewUrl) URL.revokeObjectURL(previewUrl); setPreviewUrl(URL.createObjectURL(file)); setFileName(file.name); setGenerationState("before"); setResultUrl(null); } }
-
-  function handleGenerate() {
-    if (!previewUrl || generationState === "loading") return;
-    setGenerationState("loading"); setCurrentStep(0);
-    const imageUrl = mockResults[selectedRatio].main;
-    const stepDelay = 500;
-    analysisSteps.forEach((_, idx) => { window.setTimeout(() => setCurrentStep(idx + 1), stepDelay * (idx + 1)); });
-    window.setTimeout(() => { setResultUrl(imageUrl); setGenerationState("done"); }, stepDelay * analysisSteps.length + 500);
-  }
-  function handleExportPDF() { alert("📄 正在生成报告 PDF...\n✨ 演示模式"); }
-  function handleExportImage() { alert("🖼️ 正在保存图片...\n✨ 演示模式"); }
+  const getMockImg = () => `/mock-results/${gender}-${ratio.replace(':', 'x')}.png`;
 
   return (
-    <main className={`min-h-screen ${theme.bg} ${theme.textPrimary} font-sans antialiased`}>
-      <div className="pointer-events-none fixed inset-0">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 h-96 w-96 rounded-full bg-[#8A7BFF]/4 blur-[120px]" />
-        <div className="absolute bottom-1/4 right-1/3 h-72 w-72 rounded-full bg-[#78D5C8]/4 blur-[100px]" />
-      </div>
-      <section className="relative mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
-        <ProductNav />
-        <div className="grid flex-1 gap-8 py-8 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="flex flex-col"><HeroPanel /><ControlPanel generationState={generationState} onGenerate={handleGenerate} onUpload={handleUpload} previewUrl={previewUrl} uploadLabel={uploadLabel} dragActive={dragActive} onDrag={handleDrag} onDrop={handleDrop} selectedRatio={selectedRatio} onRatioChange={setSelectedRatio} /></aside>
-          {/* 主工作台：强化外阴影，形成视觉焦点 */}
-          <section className={`${theme.radius} ${theme.surfaceEmboss} ${theme.shadowOuter} ring-1 ring-[#C8C4BC]/15`}>
-            <ReportWorkspace state={generationState} previewUrl={previewUrl} resultUrl={resultUrl} currentStep={currentStep} selectedRatio={selectedRatio} onExportPDF={handleExportPDF} onExportImage={handleExportImage} />
-          </section>
+    <div className="min-h-screen p-6 md:p-12 transition-colors duration-500" style={{ backgroundColor: THEME.bg, color: THEME.textMain }}>
+      
+      {/* Header */}
+      <header className="max-w-7xl mx-auto flex justify-between items-center mb-12">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shadow-lg" style={{ background: `linear-gradient(135deg, ${THEME.accent}, #A59AFF)` }}>
+            <Sparkles size={20} />
+          </div>
+          <h1 className="text-[18px] font-bold tracking-tight">ImageAI Studio</h1>
         </div>
-        <GitHubFooter />
-      </section>
-    </main>
-  );
-}
+        
+        <a href="https://github.com" target="_blank" className="flex items-center gap-2 px-4 py-2 rounded-full bg-white shadow-sm hover:shadow-md transition-all active:scale-95 border border-white/60">
+          <GithubIcon size={16} />
+          <span className="text-[12px] font-bold text-[#8E8A82]">Star on GitHub</span>
+        </a>
+      </header>
 
-function ProductNav() { return (
-  <header className="flex min-h-10 items-center justify-between py-1">
-    <div className="flex items-center gap-2.5">
-      <div className={`grid size-7 place-items-center ${theme.radiusSm} bg-gradient-to-br ${theme.primary} text-[10px] font-bold text-white ${theme.shadowBtn}`}>AI</div>
-      <div><p className={`${type.title} ${theme.textPrimary}`}>ImageAI Studio</p><p className={`mt-0.5 ${type.caption} ${theme.textMuted}`}>Personal Image Analysis</p></div>
-    </div>
-    <div className="flex items-center gap-1.5">
-      {/* 顶部按钮：文字大小一致 text-[12px] font-medium */}
-      <a href="https://github.com" target="_blank" rel="noopener noreferrer" className={`h-7 ${theme.radiusXs} ${theme.surfaceSoft} px-2.5 ${type.btn} ${theme.textSecondary} transition-smooth hover:bg-[#E4E2DA] flex items-center gap-1 ${theme.shadowInner}`}>
-        <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>开源部署
-      </a>
-      <button className={`h-7 ${theme.radiusXs} bg-gradient-to-r ${theme.primary} px-3 ${type.btn} text-white transition-smooth hover:opacity-95 ${theme.shadowBtn}`} type="button">查看源码</button>
-    </div>
-  </header>
-); }
+      <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12">
+        
+        {/* Left Console */}
+        <section className="lg:col-span-4 space-y-8">
+          <div className="p-8 rounded-[32px]" style={{ backgroundColor: THEME.card, boxShadow: THEME.emboss, border: THEME.border }}>
+            <h3 className="text-[11px] font-black text-[#8E8A82] mb-6 uppercase tracking-widest flex items-center gap-2 opacity-60">
+              <div className="w-1 h-3 rounded-full bg-[#8A7BFF]" />
+              Configuration
+            </h3>
 
-function HeroPanel() { return (
-  <div className="mb-4 space-y-1 px-0.5">
-    <h1 className={`${type.title} ${theme.textPrimary}`}>生成你的专属形象报告</h1>
-    <p className={`${type.body} ${theme.textSecondary} leading-relaxed`}>上传清晰自拍，AI 分析面部特征与风格，为你推荐最适合的形象提升方案。</p>
-  </div>
-); }
+            <div 
+              onClick={() => fileInputRef.current?.click()}
+              className="group relative cursor-pointer mb-10 overflow-hidden rounded-[24px] border border-white/20 transition-all hover:scale-[1.01] active:scale-95"
+              style={{ boxShadow: THEME.inset }}
+            >
+              <div className="aspect-[4/3] flex flex-col items-center justify-center bg-white/10 group-hover:bg-white/25 transition-colors">
+                <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileUpload} />
+                <div className="w-14 h-14 rounded-full bg-white flex items-center justify-center mb-4 shadow-md transition-transform group-hover:rotate-6">
+                  <Upload size={20} className="text-[#8E8A82]" />
+                </div>
+                <span className="text-[13px] font-bold text-[#8E8A82]">上传分析源图</span>
+              </div>
+            </div>
 
-function ControlPanel({ generationState, onGenerate, onUpload, previewUrl, uploadLabel, dragActive, onDrag, onDrop, selectedRatio, onRatioChange }: {
-  generationState: GenerationState; onGenerate: () => void; onUpload: (e: ChangeEvent<HTMLInputElement>) => void;
-  previewUrl: string | null; uploadLabel: string; dragActive: boolean;
-  onDrag: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void;
-  selectedRatio: ReportRatio; onRatioChange: (r: ReportRatio) => void;
-}) {
-  const canGenerate = previewUrl && generationState !== "loading";
-  const isDisabled = generationState !== "before";
-  return (
-    // 控制面板：卡中有卡，浅层级嵌套
-    <div className={`${theme.radiusMd} ${theme.surfaceEmboss} ${theme.shadowSoft} ${theme.shadowInner} p-4 ring-1 ring-[#C8C4BC]/10`}>
-      {/* 上传区域 */}
-      <div className={`flex cursor-pointer flex-col items-center justify-center ${theme.radiusMd} border-2 border-dashed p-4 transition-smooth ${dragActive ? "border-[#8A7BFF]/30 bg-[#8A7BFF]/5" : `${theme.borderSoft} hover:border-[#8A7BFF]/15 hover:bg-[#F4F3EF]`}`} onDragEnter={onDrag} onDragLeave={onDrag} onDragOver={onDrag} onDrop={onDrop}>
-        <input type="file" accept="image/*" className="hidden" id="image-upload" onChange={onUpload} disabled={isDisabled} />
-        <label htmlFor="image-upload" className="cursor-pointer text-center w-full">
-          {previewUrl ? (<div className="relative"><img src={previewUrl} alt="预览" className={`h-20 w-20 ${theme.radiusMd} object-cover ring-2 ring-[#D8D4CC]/30`} /><span className={`absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center ${theme.radiusSm} bg-gradient-to-r ${theme.primary} text-[8px] text-white`}>✓</span></div>) : (
-            <div className="flex flex-col items-center"><svg className={`h-6 w-6 ${theme.textMuted}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg><span className={`mt-1.5 ${type.body} font-medium ${theme.textSecondary}`}>{uploadLabel}</span></div>
+            <div>
+              <p className="text-[10px] font-bold text-[#8E8A82] mb-4 uppercase tracking-widest opacity-40">报告比例</p>
+              <div className="grid grid-cols-3 gap-3">
+                {Object.keys(RATIO_VALUES).map((r) => (
+                  <button 
+                    key={r}
+                    onClick={() => setRatio(r as any)}
+                    className={`h-10 rounded-xl text-[11px] font-black transition-all ${ratio === r ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}
+                    style={{ 
+                      boxShadow: ratio === r ? THEME.inset : "none",
+                      backgroundColor: ratio === r ? "transparent" : "rgba(255,255,255,0.3)",
+                      border: ratio === r ? "none" : "1px solid rgba(255,255,255,0.5)"
+                    }}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 rounded-[24px] flex items-center justify-between" style={{ border: THEME.border, boxShadow: THEME.emboss }}>
+            <div className="flex items-center gap-3 text-[11px] font-bold text-[#8E8A82]">
+              <div className="w-2 h-2 rounded-full bg-[#78D5C8] shadow-[0_0_8px_#78D5C8]" />
+              ENGINE STATUS: OK
+            </div>
+            <span className="text-[10px] font-black opacity-10 uppercase tracking-tighter">V2.1.0-RC</span>
+          </div>
+        </section>
+
+        {/* Right Stage (带丝滑形变效果) */}
+        <section className="lg:col-span-8 flex flex-col items-center">
+          
+          <div className="w-full relative flex justify-center mb-16">
+            {/* 核心交互：动态计算高度并应用 transition 产生物理拉伸感 */}
+            <div 
+              className="w-full max-w-[440px] p-4 rounded-[32px] bg-[#F4F2EE] transition-all duration-700 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+              style={{ 
+                boxShadow: THEME.emboss, 
+                border: THEME.border,
+                height: `calc(440px / ${RATIO_VALUES[ratio]} + 32px)`,
+              }}
+            >
+              <div className="w-full h-full rounded-[20px] overflow-hidden relative shadow-inner bg-[#EAE8E4] transition-all duration-700">
+                
+                {status === 'idle' && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8E8A82]/20">
+                    <div className="w-full h-full opacity-[0.04]" style={{ backgroundImage: 'radial-gradient(#000 1px, transparent 0)', backgroundSize: '24px 24px' }} />
+                    <ImageIcon size={48} strokeWidth={1} className="absolute" />
+                    <span className="absolute bottom-10 text-[9px] font-black tracking-[0.4em] uppercase">Stage Waiting</span>
+                  </div>
+                )}
+
+                {status === 'loading' && (
+                  <div className="absolute inset-0 bg-white/60 backdrop-blur-md flex flex-col items-center justify-center p-12 animate-in fade-in">
+                    <div className="w-16 h-16 bg-white rounded-3xl shadow-md flex items-center justify-center mb-8 animate-bounce">
+                      <Sparkles size={28} className="text-[#8A7BFF]" />
+                    </div>
+                    <div className="w-full max-w-[140px] h-1 bg-[#DCDAD2] rounded-full overflow-hidden shadow-inner">
+                      <div className="h-full bg-[#8A7BFF] transition-all duration-300" style={{ width: `${progress}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                {status === 'result' && (
+                  <img 
+                    key={activeIdx + ratio}
+                    src={getMockImg()} 
+                    className="w-full h-full object-contain animate-in fade-in zoom-in-95 duration-700" 
+                    alt="Active Display"
+                  />
+                )}
+              </div>
+            </div>
+            <div className="absolute -z-10 w-[70%] h-[70%] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[100px] bg-[#8A7BFF]/5" />
+          </div>
+
+          {/* Result Deck */}
+          {status === 'result' && (
+            <div className="w-full space-y-12 animate-in slide-in-from-bottom-8">
+              
+              <div className="text-center space-y-3">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/80 shadow-sm border border-white/60">
+                   <div className="w-1 h-1 rounded-full bg-[#8A7BFF]" />
+                   <span className="text-[12px] font-black tracking-tight uppercase opacity-40">{MODULE_DATA[activeIdx].title}</span>
+                </div>
+                <p className="text-[13px] text-[#2D2C2A] max-w-sm mx-auto font-bold leading-relaxed px-4">
+                  {MODULE_DATA[activeIdx].advice}
+                </p>
+              </div>
+
+              {/* 固定牌阵交互：位置不跳变，仅垂直弹起 */}
+              <div className="flex justify-center items-end gap-4 h-36">
+                {MODULE_DATA.map((m, i) => {
+                  const isActive = activeIdx === i;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => setActiveIdx(i)}
+                      className="relative flex-shrink-0 transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] rounded-2xl border-2 border-white overflow-hidden"
+                      style={{ 
+                        width: '80px',
+                        height: `calc(80px / ${RATIO_VALUES[ratio]})`, // 小卡片同步形变
+                        transform: isActive ? 'translateY(-24px) scale(1.1)' : 'translateY(0)',
+                        zIndex: isActive ? 50 : 10,
+                        boxShadow: isActive ? "0 20px 40px rgba(0,0,0,0.1)" : THEME.emboss
+                      }}
+                    >
+                      <div className="w-full h-full bg-[#EAE8E4] relative group">
+                        <img src={getMockImg()} className={`w-full h-full object-cover transition-all duration-700 ${isActive ? 'grayscale-0' : 'grayscale-[1] opacity-30 group-hover:opacity-50'}`} />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-30" />
+                        <div className="absolute bottom-2 left-0 right-0 flex justify-center">
+                           <div className="w-5 h-5 rounded-lg bg-white/90 shadow-sm flex items-center justify-center text-[#8A7BFF]">
+                              {m.icon}
+                           </div>
+                        </div>
+                      </div>
+                      {isActive && <div className="absolute top-0 left-0 w-full h-1 bg-[#8A7BFF]" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Export Panel */}
+              <div className="flex justify-center pt-4">
+                 <div className="p-1.5 rounded-full flex gap-3 bg-white/40 shadow-inner border border-white/20">
+                    <button className="flex items-center gap-2 px-6 py-2 rounded-full bg-white shadow-sm hover:shadow-md transition-all active:scale-95 group">
+                      <ImageBtn size={14} className="text-[#8E8A82] group-hover:text-[#8A7BFF]" />
+                      <span className="text-[11px] font-black">导出 PNG 图像</span>
+                    </button>
+                    <button className="flex items-center gap-2 px-6 py-2 rounded-full bg-[#2D2C2A] text-white shadow-lg hover:opacity-90 transition-all active:scale-95">
+                      <FileText size={14} />
+                      <span className="text-[11px] font-black text-white/90">导出 PDF 存档</span>
+                    </button>
+                 </div>
+              </div>
+            </div>
           )}
-        </label>
-      </div>
-      {/* 比例选择 */}
-      <div className="mt-3.5 pt-3 border-t border-[#D8D4CC]/20">
-        <p className={`${type.tag} ${theme.textMuted} mb-1.5`}>报告比例</p>
-        <div className="flex flex-wrap gap-1">
-          {ratios.map((ratio) => (
-            <button key={ratio} onClick={() => onRatioChange(ratio)} disabled={isDisabled}
-              className={`px-2 py-1 ${type.tag} font-medium ${theme.radiusXs} transition-smooth ${selectedRatio === ratio ? `bg-gradient-to-r ${theme.primary} text-white ${theme.shadowBtn}` : `${theme.surfaceSoft} ${theme.textSecondary} hover:bg-[#E4E2DA] ${theme.shadowInner}`} ${isDisabled ? "opacity-40 cursor-not-allowed" : ""}`} type="button">
-              {ratio}
-            </button>
-          ))}
-        </div>
-      </div>
-      {/* 轻量说明：缩小文案 */}
-      <p className={`mt-2.5 ${type.tag} ${theme.textMuted} text-center`}>5 类分析 · 高清输出 · 本地处理</p>
-      {/* 主按钮：轻微实体感 */}
-      <button onClick={onGenerate} disabled={!canGenerate}
-        className={`mt-3.5 w-full ${theme.radiusMd} py-2 ${type.btn} transition-smooth ${canGenerate ? `bg-gradient-to-r ${theme.primary} text-white ${theme.shadowOuter} hover:opacity-95` : `${theme.surfaceSoft} ${theme.textMuted} cursor-not-allowed`}`} type="button">
-        {generationState === "loading" ? <span className="flex items-center justify-center gap-1.5"><span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> 分析中...</span> : generationState === "done" ? "✓ 报告已生成" : "开始形象分析"}
-      </button>
+
+          {status !== 'result' && (
+            <div className="mt-8 flex flex-col items-center opacity-10">
+               <div className="w-[1px] h-12 bg-[#2D2C2A]" />
+               <span className="text-[8px] font-black tracking-[0.5em] uppercase mt-4">System Idle</span>
+            </div>
+          )}
+        </section>
+      </main>
+
+      <style jsx global>{`
+        @keyframes zoom-in { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes slide-up { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-in { animation: fade-in 0.6s ease-out; }
+        .zoom-in-95 { animation: zoom-in 0.8s cubic-bezier(0.16, 1, 0.3, 1); }
+        .slide-in-from-bottom-8 { animation: slide-up 0.8s cubic-bezier(0.16, 1, 0.3, 1); }
+        body { background-color: ${THEME.bg}; overflow-x: hidden; }
+        ::-webkit-scrollbar { display: none; }
+      `}</style>
     </div>
   );
 }
-
-function ReportWorkspace({ state, previewUrl, resultUrl, currentStep, selectedRatio, onExportPDF, onExportImage }: {
-  state: GenerationState; previewUrl: string | null; resultUrl: string | null; currentStep: number; selectedRatio: ReportRatio;
-  onExportPDF: () => void; onExportImage: () => void;
-}) {
-  if (state === "before") return <EmptyReportState previewUrl={previewUrl} selectedRatio={selectedRatio} />;
-  if (state === "loading") return <LoadingReportState currentStep={currentStep} />;
-  return <ReportResult resultUrl={resultUrl} previewUrl={previewUrl} selectedRatio={selectedRatio} onExportPDF={onExportPDF} onExportImage={onExportImage} />;
-}
-
-function EmptyReportState({ previewUrl, selectedRatio }: { previewUrl: string | null; selectedRatio: ReportRatio }) { return (
-  <div className="flex h-full flex-col items-center justify-center gap-4 p-6">
-    {/* 精致产品预览卡 - 多层级 + 真正比例容器 */}
-    <div className={`${theme.radiusLg} ${theme.surface} ${theme.shadowSoft} ${theme.shadowInner} p-4 ring-1 ring-[#C8C4BC]/10 w-full max-w-[260px]`}>
-      {/* 顶部小栏 */}
-      <div className={`flex items-center justify-between ${theme.radiusXs} ${theme.surfaceSoft} px-2.5 py-1.5 ring-1 ring-[#D8D4CC]/20 mb-3`}>
-        <span className={`${type.tag} font-medium ${theme.textPrimary}`}>ImageAI Report</span>
-        <span className={`${type.tag} ${theme.textMuted}`}>{selectedRatio}</span>
-      </div>
-      {/* 主预览图 - 真正按比例容器 + object-contain */}
-      <div className={`${ratioFrameClassMap[selectedRatio]} w-full ${theme.radiusMd} ${theme.surfaceSoft} ring-1 ring-[#D8D4CC]/20 overflow-hidden mb-3 flex items-center justify-center bg-gradient-to-br from-[#F9F8F5] to-[#F0EFEB]`}>
-        <div className="w-4/5 h-4/5 flex flex-col items-center justify-center gap-1">
-          <svg className={`w-7 h-7 ${theme.textMuted}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-          <span className={`${type.tag} ${theme.textMuted}`}>Preview</span>
-        </div>
-      </div>
-      {/* 2 个小标签 */}
-      <div className="flex gap-1.5 mb-3">
-        <span className={`${theme.radiusXs} ${theme.primarySoft} px-2 py-0.5 ${type.tag} ${theme.textPrimary} ring-1 ring-[#8A7BFF]/15`}>5 类分析</span>
-        <span className={`${theme.radiusXs} ${theme.accentSoft} px-2 py-0.5 ${type.tag} ${theme.textPrimary} ring-1 ring-[#78D5C8]/15`}>高清输出</span>
-      </div>
-      {/* 小信息模块 - 浅层级嵌套 */}
-      <div className={`space-y-1.5 ${theme.radiusXs} ${theme.surfaceSoft} p-2 ring-1 ring-[#D8D4CC]/20`}>
-        <div className="flex items-center gap-2"><span className={`size-2 ${theme.radiusXs} ${theme.primarySoft}`} /><span className={`${type.tag} ${theme.textSecondary}`}>面部特征分析</span></div>
-        <div className="flex items-center gap-2"><span className={`size-2 ${theme.radiusXs} ${theme.accentSoft}`} /><span className={`${type.tag} ${theme.textSecondary}`}>个性化风格推荐</span></div>
-      </div>
-      {/* 底部 caption */}
-      <div className="mt-3 text-center"><p className={`${type.tag} font-medium ${theme.textPrimary}`}>Personal Image Report</p><p className={`text-[9px] ${theme.textMuted}`}>AI-Powered Analysis</p></div>
-    </div>
-    <div className="text-center max-w-[200px]"><p className={`${type.body} ${theme.textSecondary}`}>上传一张清晰的正面自拍，开始你的形象探索之旅</p></div>
-    {previewUrl && <img src={previewUrl} alt="预览" className={`mt-2 h-14 w-14 ${theme.radiusSm} object-cover ring-1 ring-[#D8D4CC]/30`} />}
-  </div>
-); }
-
-function LoadingReportState({ currentStep }: { currentStep: number }) {
-  const progress = Math.min((currentStep / analysisSteps.length) * 100, 100);
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-5 p-5">
-      <div className="relative"><div className="absolute inset-0 animate-pulse rounded-full bg-[#8A7BFF]/12 blur-lg" /><div className={`relative grid size-14 place-items-center ${theme.radiusMd} bg-gradient-to-br ${theme.primary} ring-4 ring-[#8A7BFF]/20 ${theme.shadowOuter}`}><svg className="h-6 w-6 animate-spin-slow text-white" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" strokeLinecap="round" strokeWidth={2} d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg></div></div>
-      <div className="text-center space-y-2"><h3 className={`${type.body} font-medium ${theme.textPrimary}`}>正在生成你的专属形象报告</h3><div className="w-40 mx-auto"><div className={`h-1 overflow-hidden ${theme.radiusXs} ${theme.surfaceSoft} ring-1 ring-[#C8C4BC]/20`}><div className={`h-full ${theme.radiusXs} bg-gradient-to-r ${theme.primary} transition-all duration-500 ease-out`} style={{ width: `${progress}%` }} /></div><p className={`mt-1 ${type.tag} ${theme.textMuted}`}>{Math.round(progress)}%</p></div></div>
-      <div className={`${theme.radiusSm} ${theme.surfaceSoft} ${theme.shadowInner} p-3 ring-1 ring-[#C8C4BC]/10 w-full max-w-[220px]`}><div className="space-y-0.5">{analysisSteps.map((step, idx) => { const isDone = currentStep > idx; const isCurrent = currentStep === idx + 1; return (<div key={idx} className={`flex items-center gap-2 ${theme.radiusXs} px-2 py-1 transition-smooth ${isCurrent ? "bg-[#8A7BFF]/8" : ""}`}><span className={`flex size-3.5 items-center justify-center ${theme.radiusXs} text-[8px] font-medium ${isDone ? `bg-gradient-to-r ${theme.accent} text-white` : isCurrent ? `bg-gradient-to-r ${theme.primary} text-white animate-pulse` : `${theme.surface} ${theme.textMuted} ring-1 ring-[#C8C4BC]/20`}`}>{isDone ? "✓" : idx + 1}</span><span className={`${type.tag} ${isDone ? theme.textPrimary : isCurrent ? `${theme.textPrimary} font-medium` : theme.textMuted}`}>{step}</span></div>); })}</div></div>
-    </div>
-  );
-}
-
-function ReportResult({ resultUrl, previewUrl, selectedRatio, onExportPDF, onExportImage }: { resultUrl: string | null; previewUrl: string | null; selectedRatio: ReportRatio; onExportPDF: () => void; onExportImage: () => void; }) {
-  const [imgError, setImgError] = useState(false);
-  return (
-    <div className="flex h-full flex-col">
-      {/* 报告头部 */}
-      <div className="flex items-start justify-between border-b border-[#D8D4CC]/20 p-4">
-        <div className="flex items-center gap-3">{previewUrl && <img src={previewUrl} alt="分析对象" className={`h-9 w-9 ${theme.radiusXs} object-cover ring-1 ring-[#D8D4CC]/20`} />}
-          <div><h2 className={`${type.section} ${theme.textPrimary}`}>形象分析报告</h2><p className={`${type.tag} ${theme.textSecondary}`}>5 类维度 · 个性化推荐</p></div>
-        </div>
-        <div className="flex gap-1">
-          {/* 导出按钮：文字统一 text-[12px] font-medium，明显缩小 */}
-          <button onClick={onExportPDF} className={`h-6 ${theme.radiusXs} ${theme.surfaceSoft} px-2 ${type.btn} ${theme.textSecondary} transition-smooth hover:bg-[#E4E2DA] flex items-center gap-0.5 ${theme.shadowInner}`} type="button">📄 PDF</button>
-          <button onClick={onExportImage} className={`h-6 ${theme.radiusXs} ${theme.surfaceSoft} px-2 ${type.btn} ${theme.textSecondary} transition-smooth hover:bg-[#E4E2DA] flex items-center gap-0.5 ${theme.shadowInner}`} type="button">🖼️ 图片</button>
-        </div>
-      </div>
-      {/* 报告内容 */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-        {/* 总览预览卡 - 报告封面预览，真正比例容器 + object-contain */}
-        <div className={`${theme.radiusMd} ${theme.surfaceSoft} ${theme.shadowInner} p-3 ring-1 ring-[#C8C4BC]/10`}>
-          <h3 className={`${type.section} ${theme.textPrimary} mb-2 px-0.5`}>总览预览</h3>
-          {/* 真正按比例容器，避免横向空白 */}
-          <div className={`w-full max-w-[280px] mx-auto ${ratioFrameClassMap[selectedRatio]} ${theme.radiusSm} ${theme.surface} ring-1 ring-[#D8D4CC]/20 overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#F9F8F5] to-[#F0EFEB]`}>
-            {resultUrl && !imgError ? (<img src={resultUrl} alt="形象报告" className="w-full h-full object-contain p-3" onError={() => setImgError(true)} />) : (<div className={`flex h-full items-center justify-center ${type.tag} ${theme.textMuted}`}>{imgError ? "加载失败" : "生成中..."}</div>)}
-          </div>
-        </div>
-        {/* 5 个分析模块卡 - 两列布局，穿搭独占一行 */}
-        <div className="grid gap-2.5 md:grid-cols-2">
-          {analysisTypes.slice(0, 4).map((typeLabel, idx) => (
-            <ModuleCard key={typeLabel} title={`${typeLabel}分析`} image={resultUrl || "/mock-results/male-main-3x4.png"} selectedRatio={selectedRatio}
-              tags={idx === 0 ? ["五官比例", "面部轮廓", "气质定位"] : idx === 1 ? ["底妆建议", "眉形设计", "唇色推荐"] : idx === 2 ? ["发型匹配", "发色建议", "造型参考"] : ["冷暖基调", "推荐色板", "避雷色系"]}
-              tip={idx === 0 ? "注重面部黄金比例分析" : idx === 1 ? "选择低饱和妆容更显质感" : idx === 2 ? "根据脸型选择发型轮廓" : "低饱和冷调色彩更显清爽"}
-              imgError={imgError} />
-          ))}
-        </div>
-        {/* 穿搭分析独占一行 */}
-        <ModuleCard title="穿搭分析" image={resultUrl || "/mock-results/male-main-3x4.png"} selectedRatio={selectedRatio}
-          tags={["风格定位", "单品推荐", "场景搭配", "色彩协调"]}
-          tip="选择简约剪裁 + 低饱和色系，凸显干净利落的气质"
-          imgError={imgError} fullWidth />
-        {/* 评分参考 - 浅层级嵌套 */}
-        <div className={`${theme.radiusMd} ${theme.surfaceSoft} ${theme.shadowInner} p-3 ring-1 ring-[#C8C4BC]/10`}>
-          <h3 className={`${type.section} ${theme.textPrimary} mb-2 px-0.5`}>评分参考</h3>
-          <div className="grid grid-cols-3 gap-2">
-            <div className={`${theme.radiusXs} ${theme.surface} px-2.5 py-2 text-center ring-1 ring-[#D8D4CC]/20`}><p className={`text-[13px] font-semibold ${theme.textPrimary}`}>{mockAnalysis.scores.harmony}%</p><p className={`mt-0.5 ${type.tag} ${theme.textMuted}`}>匹配度</p></div>
-            <div className={`${theme.radiusXs} ${theme.surface} px-2.5 py-2 text-center ring-1 ring-[#D8D4CC]/20`}><p className={`text-[13px] font-semibold ${theme.textPrimary}`}>{mockAnalysis.scores.contrast}%</p><p className={`mt-0.5 ${type.tag} ${theme.textMuted}`}>对比度</p></div>
-            <div className={`${theme.radiusXs} ${theme.surface} px-2.5 py-2 text-center ring-1 ring-[#D8D4CC]/20`}><p className={`text-[13px] font-semibold ${theme.textPrimary}`}>{mockAnalysis.scores.saturation}%</p><p className={`mt-0.5 ${type.tag} ${theme.textMuted}`}>饱和度</p></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ModuleCard({ title, image, selectedRatio, tags, tip, imgError, fullWidth = false }: { title: string; image: string; selectedRatio: ReportRatio; tags: string[]; tip: string; imgError: boolean; fullWidth?: boolean }) {
-  return (
-    // 模块卡：比外层更浅一层，形成卡中有卡
-    <div className={`${theme.radiusMd} ${theme.surfaceSoft} ${theme.shadowInner} p-3 ring-1 ring-[#C8C4BC]/10 ${fullWidth ? "md:col-span-2" : ""}`}>
-      {/* 顶部：标题 + AI 推荐 */}
-      <div className="flex items-center justify-between mb-2 px-0.5">
-        <h4 className={`${type.section} ${theme.textPrimary}`}>{title}</h4>
-        <span className={`${type.tag} ${theme.textMuted}`}>AI 推荐</span>
-      </div>
-      {/* 中间：真正按比例显示的预览框 + object-contain */}
-      <div className={`w-full max-w-[200px] mx-auto ${ratioFrameClassMap[selectedRatio]} ${theme.radiusXs} ${theme.surface} ring-1 ring-[#D8D4CC]/20 overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#F9F8F5] to-[#F0EFEB] mb-2.5`}>
-        {image && !imgError ? (<img src={image} alt={title} className="w-full h-full object-contain p-2" />) : (<div className={`flex h-full items-center justify-center ${type.tag} ${theme.textMuted}`}>预览</div>)}
-      </div>
-      {/* 下方：标签 + 摘要 */}
-      <div className="flex flex-wrap gap-1 mb-2 px-0.5">
-        {tags.map((tag) => (<span key={tag} className={`${theme.radiusXs} ${theme.surface} px-1.5 py-0.5 ${type.tag} ${theme.textSecondary} ring-1 ring-[#D8D4CC]/20`}>{tag}</span>))}
-      </div>
-      <p className={`${type.caption} ${theme.textSecondary} px-0.5`}>{tip}</p>
-    </div>
-  );
-}
-
-function GitHubFooter() { return (
-  <footer className="mt-5 flex items-center justify-center py-1.5">
-    <a href="https://github.com" target="_blank" rel="noopener noreferrer" className={`group flex items-center gap-1 ${theme.radiusXs} ${theme.surfaceSoft} px-2.5 py-1 ${type.tag} ${theme.textMuted} transition-smooth hover:bg-[#E4E2DA] hover:${theme.textSecondary} ring-1 ring-[#C8C4BC]/10`}>
-      <svg className="h-2.5 w-2.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-      <span>AI 形象分析开源项目</span>
-      <svg className={`h-1.5 w-1.5 transition-smooth group-hover:translate-x-0.5`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-    </a>
-  </footer>
-); }
