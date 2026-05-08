@@ -34,6 +34,172 @@ const MODULE_DATA = [
   { id: "outfit", title: "穿搭建议", image: "/mock-results/male-outfit-3x4.png", icon: <Shirt size={12} />, advice: "推荐有垂坠感的天然面料，强调线条感。" },
 ];
 
+// 统一模块唯一标识：将 MODULE_DATA 的 id 转换为标准模块 key
+// 必须与 lib/prompts.ts 的 IMAGE_PROMPTS key 完全一致
+// 标准 key: main, makeup, hairstyle, color, outfit
+const getModuleKey = (moduleId: string): string => {
+  const mapping: Record<string, string> = {
+    'image': 'main',
+    'makeup': 'makeup',
+    'hair': 'hairstyle',
+    'color': 'color',
+    'outfit': 'outfit',
+  };
+  return mapping[moduleId] || moduleId;
+};
+
+// 辅助函数：获取当前模块的实际显示图片和状态
+// 返回 { image, status, error }
+// status: 'api' | 'mock' | 'loading' | 'error' | 'idle'
+const getCurrentImageInfo = (
+  moduleId: string, 
+  mockImage: string, 
+  generatedImages: Record<string, string>,
+  apiModuleStatus: Record<string, "idle" | "loading" | "success" | "error">,
+  apiModuleErrors: Record<string, string>,
+  mode: "mock" | "api"
+): { image: string; status: 'api' | 'mock' | 'loading' | 'error' | 'idle'; error?: string } => {
+  const moduleKey = getModuleKey(moduleId);
+  
+  // Mock 模式始终返回 mock 图片
+  if (mode === 'mock') {
+    return { image: mockImage, status: 'mock' };
+  }
+  
+  // API 模式
+  const moduleStatus = apiModuleStatus[moduleKey];
+  const moduleError = apiModuleErrors[moduleKey];
+  
+  // 如果正在 loading，显示 loading 状态
+  if (moduleStatus === 'loading') {
+    return { image: '', status: 'loading' };
+  }
+  
+  // 如果请求失败，显示错误状态
+  if (moduleStatus === 'error') {
+    return { image: '', status: 'error', error: moduleError };
+  }
+  
+  // 如果成功返回了图片
+  if (generatedImages[moduleKey]) {
+    return { image: generatedImages[moduleKey], status: 'api' };
+  }
+  
+  // 如果模块状态是 success 但没有图片，也显示错误
+  if (moduleStatus === 'success' && !generatedImages[moduleKey]) {
+    return { image: '', status: 'error', error: '图片生成失败' };
+  }
+  
+  // API 模式：从未请求过该模块，状态是 idle（不是 error）
+  if (moduleStatus === undefined) {
+    return { image: '', status: 'idle', error: '该模块尚未生成' };
+  }
+  
+  // 其他情况（不应该走到这里）
+  return { image: '', status: 'idle', error: '未知状态' };
+};
+
+// 统一渲染信息函数：返回模块的所有渲染所需信息
+// 统一状态来源，避免在不同区域各写一套判断
+const getModuleRenderInfo = (
+  moduleId: string,
+  mockData: { image: string; advice: string },
+  generatedImages: Record<string, string>,
+  apiModuleStatus: Record<string, "idle" | "loading" | "success" | "error">,
+  apiModuleErrors: Record<string, string>,
+  mode: "mock" | "api"
+): {
+  moduleKey: string;
+  status: "mock" | "api" | "loading" | "error" | "idle";
+  image: string;
+  error?: string;
+  advice: string;
+} => {
+  const moduleKey = getModuleKey(moduleId);
+  
+  // Mock 模式：返回 mock 图片和 mock advice
+  if (mode === 'mock') {
+    return {
+      moduleKey,
+      status: 'mock',
+      image: mockData.image,
+      advice: mockData.advice
+    };
+  }
+  
+  // API 模式
+  const moduleStatus = apiModuleStatus[moduleKey];
+  const moduleError = apiModuleErrors[moduleKey];
+  
+  // loading 状态
+  if (moduleStatus === 'loading') {
+    return {
+      moduleKey,
+      status: 'loading',
+      image: '',
+      error: '正在生成...',
+      advice: '正在生成...'
+    };
+  }
+  
+  // error 状态：显示错误，不显示 mock advice
+  if (moduleStatus === 'error') {
+    return {
+      moduleKey,
+      status: 'error',
+      image: '',
+      error: moduleError || '生成失败',
+      advice: '生成失败，暂无法显示建议'
+    };
+  }
+  
+  // success 状态：有 API 图片
+  if (generatedImages[moduleKey]) {
+    return {
+      moduleKey,
+      status: 'api',
+      image: generatedImages[moduleKey],
+      advice: 'AI 结果已生成'
+    };
+  }
+  
+  // 如果模块状态是 success 但没有图片，也显示错误
+  if (moduleStatus === 'success' && !generatedImages[moduleKey]) {
+    return {
+      moduleKey,
+      status: 'error',
+      image: '',
+      error: '图片生成失败',
+      advice: '图片生成失败，暂无法显示建议'
+    };
+  }
+  
+  // idle / 从未请求过该模块：显示未生成
+  return {
+    moduleKey,
+    status: 'idle',
+    image: '',
+    error: '该模块尚未生成',
+    advice: '该模块尚未生成，生成后显示建议'
+  };
+};
+
+// 兼容旧代码：获取当前模块的实际显示图片
+// API 模式优先返回 generatedImages，没有则回退 mock 图片
+// Mock 模式始终返回 mock 图片
+const getCurrentImage = (
+  moduleId: string, 
+  mockImage: string, 
+  generatedImages: Record<string, string>, 
+  mode: "mock" | "api"
+): string => {
+  const moduleKey = getModuleKey(moduleId);
+  if (mode === 'api' && generatedImages[moduleKey]) {
+    return generatedImages[moduleKey];
+  }
+  return mockImage;
+};
+
 // 历史记录类型定义（只保存必要字段，不保存用户上传的原始自拍）
 interface HistoryItem {
   id: string;
@@ -45,21 +211,6 @@ interface HistoryItem {
   generatedImages: Record<string, string>;
   selectedModules?: string[];  // 用户选择的模块列表（兼容旧记录）
 }
-
-// 辅助函数：获取当前模块的实际显示图片
-// API 模式优先返回 generatedImages，没有则回退 mock 图片
-// Mock 模式始终返回 mock 图片
-const getCurrentImage = (
-  moduleId: string, 
-  mockImage: string, 
-  generatedImages: Record<string, string>, 
-  mode: "mock" | "api"
-): string => {
-  if (mode === 'api' && generatedImages[moduleId]) {
-    return generatedImages[moduleId];
-  }
-  return mockImage;
-};
 
 export default function AIStudioFinal() {
   const [status, setStatus] = useState<'idle' | 'uploaded' | 'loading' | 'result'>('idle');
@@ -84,7 +235,11 @@ export default function AIStudioFinal() {
   // 新增：API 生成的图片结果
   const [generatedImages, setGeneratedImages] = useState<Record<string, string>>({});
   
-  // 新增：API 错误信息
+  // 新增：API 模块生成状态追踪
+  const [apiModuleStatus, setApiModuleStatus] = useState<Record<string, "idle" | "loading" | "success" | "error">>({});
+  const [apiModuleErrors, setApiModuleErrors] = useState<Record<string, string>>({});
+  
+  // 新增：API 错误信息（全局错误，用于整体失败时）
   const [apiError, setApiError] = useState<string | null>(null);
   
   // 新增：模块选择弹窗状态
@@ -100,16 +255,16 @@ export default function AIStudioFinal() {
 
   // 根据用户选择的模块过滤显示
   const filteredModules = MODULE_DATA.filter(m => {
-    const moduleId = m.id === 'image' ? 'main' : m.id;
-    return selectedModules.includes(moduleId);
+    const moduleKey = getModuleKey(m.id);
+    return selectedModules.includes(moduleKey);
   });
   
   // 计算当前应该显示的模块
   let activeModule: typeof MODULE_DATA[0];
   if (status === 'result' && selectedModules.length > 0) {
     // 结果状态下，使用 activeIdx 对应的模块（如果不在 selectedModules 中，则使用第一个）
-    const currentModuleId = MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id;
-    if (selectedModules.includes(currentModuleId)) {
+    const currentModuleKey = getModuleKey(MODULE_DATA[activeIdx].id);
+    if (selectedModules.includes(currentModuleKey)) {
       activeModule = MODULE_DATA[activeIdx];
     } else {
       activeModule = filteredModules[0] || MODULE_DATA[0];
@@ -118,6 +273,17 @@ export default function AIStudioFinal() {
     // 其他状态使用 activeIdx
     activeModule = MODULE_DATA[activeIdx];
   }
+
+  // DEBUG: 记录关键变量
+  const currentModuleKey = getModuleKey(activeModule.id);
+  console.log('[DEBUG] generateMode:', generateMode);
+  console.log('[DEBUG] activeModule.id:', activeModule.id);
+  console.log('[DEBUG] getModuleKey(activeModule.id):', currentModuleKey);
+  console.log('[DEBUG] generatedImages:', generatedImages);
+  console.log('[DEBUG] apiModuleStatus:', apiModuleStatus);
+  console.log('[DEBUG] apiModuleErrors:', apiModuleErrors);
+  console.log('[DEBUG] getCurrentImageInfo(module) status:', getCurrentImageInfo(activeModule.id, activeModule.image, generatedImages, apiModuleStatus, apiModuleErrors, generateMode).status);
+  console.log('[DEBUG] getCurrentImage result:', getCurrentImage(activeModule.id, activeModule.image, generatedImages, generateMode));
   
   // 保存生成模式到 localStorage
   useEffect(() => {
@@ -138,11 +304,23 @@ export default function AIStudioFinal() {
 
   // 核心：保存历史记录逻辑
   useEffect(() => {
-    // API 生成失败时不保存历史记录
-    if (status === 'result' && !hasSavedThisSession.current && !(generateMode === 'api' && apiError)) {
+    // API 模式：只有至少有一个模块生成成功时才保存历史记录
+    if (status === 'result' && !hasSavedThisSession.current) {
+      // 检查 API 模式是否有成功结果
+      if (generateMode === 'api') {
+        const hasSuccessModule = Object.values(apiModuleStatus).some(status => status === 'success');
+        if (!hasSuccessModule) {
+          // API 模式全部失败，不保存历史记录
+          console.log('[DEBUG] API 模式全部失败，不保存历史记录');
+          hasSavedThisSession.current = true; // 标记已处理，避免重复检查
+          return;
+        }
+      }
+      
+      // Mock 模式或 API 模式有成功结果时，保存历史记录
       // 使用 getCurrentImage 获取当前实际显示的图片作为 previewImage
       const previewImage = getCurrentImage(
-        activeModule.id === 'image' ? 'main' : activeModule.id,
+        getModuleKey(activeModule.id),
         activeModule.image,
         generatedImages,
         generateMode
@@ -172,7 +350,7 @@ export default function AIStudioFinal() {
     if (status === 'loading') {
       hasSavedThisSession.current = false; // 开始新分析时重置
     }
-  }, [status, history, ratio, generatedImages, generateMode, activeModule]);
+  }, [status, history, ratio, generatedImages, generateMode, activeModule, apiModuleStatus]);
 
   // 加载历史记录
   const applyHistory = (item: HistoryItem) => {
@@ -195,8 +373,8 @@ export default function AIStudioFinal() {
     if (item.selectedModules && item.selectedModules.length > 0) {
       setSelectedModules(item.selectedModules);
     } else {
-      // 默认全选
-      const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+      // 默认全选 - 使用 getModuleKey 确保格式正确
+      const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
       setSelectedModules(allModuleIds);
     }
   };
@@ -243,6 +421,9 @@ export default function AIStudioFinal() {
     setActiveIdx(0);
     setGeneratedImages({});
     setApiError(null);
+    // 重置 API 模块状态
+    setApiModuleStatus({});
+    setApiModuleErrors({});
     // 清空文件输入，否则重新上传同一文件时 onChange 不会触发
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -265,13 +446,13 @@ export default function AIStudioFinal() {
     setGeneratedImages({});
 
     try {
-      // 构建 FormData
+      // 构建 FormData - 使用 getModuleKey 确保 key 格式正确
       const formData = new FormData();
       const imageFile = fileInputRef.current?.files?.[0];
       if (imageFile) {
         formData.append('image', imageFile);
       }
-      formData.append('moduleKey', MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id);
+      formData.append('moduleKey', getModuleKey(MODULE_DATA[activeIdx].id));
       formData.append('ratio', ratio);
 
       const response = await fetch('/api/generate-report', {
@@ -285,8 +466,8 @@ export default function AIStudioFinal() {
         throw new Error(data.error || '生成失败');
       }
 
-      // 保存生成的图片
-      const key = MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id;
+      // 保存生成的图片 - 使用 getModuleKey 确保 key 格式正确
+      const key = getModuleKey(MODULE_DATA[activeIdx].id);
       setGeneratedImages({ [key]: data.image });
       setStatus('result');
     } catch (error) {
@@ -299,7 +480,7 @@ export default function AIStudioFinal() {
   // 打开模块选择弹窗
   const openModuleSelect = () => {
     // 默认全选 5 个模块
-    const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+    const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
     setSelectedModules(allModuleIds);
     setModuleSelectModal(true);
   };
@@ -330,10 +511,19 @@ export default function AIStudioFinal() {
 
   // 直接保存图片（不弹窗）
   const handleSaveImageDirect = async () => {
+    // API 模式检查是否有可保存的图片
+    if (generateMode === 'api') {
+      const moduleKey = getModuleKey(activeModule.id);
+      if (!generatedImages[moduleKey]) {
+        alert('当前没有可保存的 API 生成结果');
+        return;
+      }
+    }
+    
     setSaving(true);
     try {
       const currentImage = getCurrentImage(
-        activeModule.id === 'image' ? 'main' : activeModule.id,
+        getModuleKey(activeModule.id),
         activeModule.image,
         generatedImages,
         generateMode
@@ -350,7 +540,7 @@ export default function AIStudioFinal() {
 
   // 切换全选/取消全选
   const toggleSelectAll = () => {
-    const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+    const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
     if (selectedModules.length === allModuleIds.length) {
       setSelectedModules([]);
     } else {
@@ -369,10 +559,23 @@ export default function AIStudioFinal() {
 
   // API 模式：多模块串行生成
   const handleApiGenerateMulti = async () => {
+    // 硬保护：只有 API 模式才能调用真实 API
+    if (generateMode !== 'api') {
+      console.warn('[SAFE GUARD] 当前不是 API 模式，禁止调用真实 API');
+      return;
+    }
+    
+    console.log('[DEBUG] 点击生成时的 generateMode:', generateMode);
+    console.log('[DEBUG] selectedModules:', selectedModules);
+    console.log('[DEBUG] 即将调用 API，normalized module keys:', selectedModules.map(m => getModuleKey(m)));
+    
     setStatus('loading');
     setProgress(0);
     setApiError(null);
     setGeneratedImages({});
+    // 重置所有模块状态
+    setApiModuleStatus({});
+    setApiModuleErrors({});
 
     const imageFile = fileInputRef.current?.files?.[0];
     if (!imageFile) {
@@ -381,11 +584,17 @@ export default function AIStudioFinal() {
       return;
     }
 
+    // 记录成功生成的模块
+    const successfulModules: string[] = [];
+
     // 串行生成每个模块
     for (let i = 0; i < selectedModules.length; i++) {
       const moduleKey = selectedModules[i];
-      const module = MODULE_DATA.find(m => (m.id === 'image' ? 'main' : m.id) === moduleKey);
+      const module = MODULE_DATA.find(m => getModuleKey(m.id) === moduleKey);
       setCurrentGeneratingModule(module?.title || '');
+      
+      // 设置该模块为 loading 状态
+      setApiModuleStatus(prev => ({ ...prev, [moduleKey]: 'loading' }));
 
       try {
         const formData = new FormData();
@@ -404,15 +613,75 @@ export default function AIStudioFinal() {
           throw new Error(data.error || '生成失败');
         }
 
+        // 检查 data.image 是否存在
+        if (!data.image) {
+          throw new Error('API 未返回图片');
+        }
+
+        // DEBUG: 记录 API 返回
+        console.log(`[DEBUG] 模块 ${moduleKey} API 返回:`, {
+          success: data.success,
+          hasImage: !!data.image,
+          imagePrefix: data.image ? data.image.substring(0, 30) : 'N/A',
+          imageType: typeof data.image,
+          imageStartsWithDataImage: typeof data.image === 'string' && data.image.startsWith('data:image/')
+        });
+
         // 成功写入 generatedImages，不清空之前的结果
         setGeneratedImages(prev => ({ ...prev, [moduleKey]: data.image }));
+        
+        // DEBUG: 记录写入后的 generatedImages
+        console.log(`[DEBUG] 模块 ${moduleKey} 写入 generatedImages 后:`, {
+          key: moduleKey,
+          valueType: typeof (data.image),
+          valuePrefix: typeof data.image === 'string' ? data.image.substring(0, 50) : 'N/A'
+        });
+        
+        // 设置该模块为 success 状态
+        setApiModuleStatus(prev => ({ ...prev, [moduleKey]: 'success' }));
+        
+        // 记录成功模块
+        successfulModules.push(moduleKey);
       } catch (error) {
         console.error(`模块 ${moduleKey} 生成失败:`, error);
+        
+        // 提取错误信息，包括 detail
+        const errorObj = error as any;
+        const errorMessage = errorObj.message || '未知错误';
+        const errorDetail = errorObj.detail || '';
+        
+        // DEBUG: 输出错误详情
+        console.log(`[DEBUG] 模块 ${moduleKey} 错误:`, {
+          error: errorMessage,
+          detail: errorDetail,
+          response: errorObj.response
+        });
+        
+        // 设置该模块为 error 状态
+        setApiModuleStatus(prev => ({ ...prev, [moduleKey]: 'error' }));
+        setApiModuleErrors(prev => ({ 
+          ...prev, 
+          [moduleKey]: errorMessage,
+          // 如果有 detail 也保存起来
+          ...(errorDetail ? { [`${moduleKey}_detail`]: errorDetail } : {})
+        }));
         // 继续生成下一个模块，不清空已成功的结果
       }
     }
 
     setCurrentGeneratingModule('');
+    
+    // 自动切换到第一个成功生成的模块
+    if (successfulModules.length > 0) {
+      const firstSuccessModuleKey = successfulModules[0];
+      const firstSuccessModule = MODULE_DATA.find(m => getModuleKey(m.id) === firstSuccessModuleKey);
+      if (firstSuccessModule) {
+        const originalIdx = MODULE_DATA.findIndex(m => m.id === firstSuccessModule.id);
+        setActiveIdx(originalIdx);
+        console.log(`[DEBUG] 自动切换到第一个成功模块: ${firstSuccessModuleKey}, index: ${originalIdx}`);
+      }
+    }
+    
     setStatus('result');
   };
 
@@ -435,7 +704,7 @@ export default function AIStudioFinal() {
       if (saveMode === 'single') {
         // 保存当前单张图片：优先使用实际显示的图片
         const currentImage = getCurrentImage(
-          activeModule.id === 'image' ? 'main' : activeModule.id,
+          getModuleKey(activeModule.id),
           activeModule.image,
           generatedImages,
           generateMode
@@ -448,7 +717,7 @@ export default function AIStudioFinal() {
         // 保存用户选择的模块图片为 zip
         const zip = new JSZip();
         for (const m of MODULE_DATA) {
-          const moduleKey = m.id === 'image' ? 'main' : m.id;
+          const moduleKey = getModuleKey(m.id);
           // 只保存用户选择的模块
           if (!selectedModules.includes(moduleKey)) continue;
           const currentImage = getCurrentImage(moduleKey, m.image, generatedImages, generateMode);
@@ -484,7 +753,7 @@ export default function AIStudioFinal() {
       
       // 只导出用户选择的模块
       const modulesToExport = MODULE_DATA.filter(m => {
-        const moduleKey = m.id === 'image' ? 'main' : m.id;
+        const moduleKey = getModuleKey(m.id);
         return selectedModules.includes(moduleKey);
       });
       
@@ -492,7 +761,7 @@ export default function AIStudioFinal() {
         if (i > 0) pdf.addPage();
         
         const m = modulesToExport[i];
-        const moduleKey = m.id === 'image' ? 'main' : m.id;
+        const moduleKey = getModuleKey(m.id);
         // 优先使用实际显示的图片
         const currentImage = getCurrentImage(moduleKey, m.image, generatedImages, generateMode);
         const response = await fetch(currentImage);
@@ -527,6 +796,14 @@ export default function AIStudioFinal() {
             <Scan size={18} />
           </div>
           <h1 className="text-[16px] font-bold tracking-tight">AI 美学分析</h1>
+          {/* 当前模式显示 */}
+          <span className={`ml-2 px-2 py-1 rounded-md text-[10px] font-bold ${
+            generateMode === 'api' 
+              ? 'bg-blue-100 text-blue-600' 
+              : 'bg-gray-100 text-gray-500'
+          }`}>
+            {generateMode === 'api' ? 'API' : 'Mock'}
+          </span>
         </div>
         
         <a href="https://github.com" target="_blank" className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/50 border border-white/60 text-[12px] font-medium text-[#8E8A82] hover:bg-white transition-all shadow-sm">
@@ -565,7 +842,7 @@ export default function AIStudioFinal() {
               </div>
             </div>
 
-            <button disabled={status === 'idle' || status === 'loading'} onClick={status === 'result' ? handleReset : openModuleSelect} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-[#2D2C2A] text-white shadow-xl hover:opacity-90 active:scale-95'}`}>
+            <button disabled={status === 'loading'} onClick={status === 'result' ? handleReset : openModuleSelect} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-[#2D2C2A] text-white shadow-xl hover:opacity-90 active:scale-95'}`}>
               {status === 'loading' ? '正在分析报告...' : status === 'result' ? <><RotateCcw size={16}/>重新测试</> : <><Play size={16} fill="currentColor"/>开始生成分析报告</>}
             </button>
           </div>
@@ -670,28 +947,71 @@ export default function AIStudioFinal() {
                 )}
                 {status === 'result' ? (
                   <>
-                    {/* API 模式：显示生成的图片或错误信息 */}
-                    {generateMode === 'api' && (generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] || apiError) ? (
-                      generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] ? (
-                        <img key={activeIdx + ratio} src={generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id]} onClick={() => setFullscreen(true)} className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" alt="result" />
-                      ) : (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
-                          <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
-                          <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
-                          <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{apiError}</p>
-                        </div>
-                      )
-                    ) : generateMode === 'api' && apiError ? (
-                      /* API 模式生成失败时：不显示任何图片 */
-                      <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
-                        <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
-                        <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
-                        <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{apiError}</p>
-                      </div>
-                    ) : (
-                      /* Mock 模式：显示本地 mock 图片 */
-                      <img key={activeIdx + ratio} src={activeModule.image} onClick={() => setFullscreen(true)} className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" alt="result" />
-                    )}
+                    {/* 使用 getCurrentImageInfo 获取当前显示的图片和状态 */}
+                    {(() => {
+                      const imageInfo = getCurrentImageInfo(
+                        activeModule.id, 
+                        activeModule.image, 
+                        generatedImages,
+                        apiModuleStatus,
+                        apiModuleErrors,
+                        generateMode
+                      );
+                      
+                      // DEBUG: 输出当前主图来源
+                      console.log('[DEBUG] 主图来源:', imageInfo.status, '| moduleKey:', getModuleKey(activeModule.id));
+                      
+                      // 根据状态显示不同内容
+                      if (imageInfo.status === 'loading') {
+                        return (
+                          <div className="absolute inset-0 bg-white/80 backdrop-blur-md flex flex-col items-center justify-center p-10 text-center">
+                            <Target size={32} className="text-[#8A7BFF] animate-bounce mb-4" />
+                            <p className="text-[12px] font-bold text-[#8A7BFF] mb-2">正在生成: {activeModule.title}</p>
+                            <p className="text-[10px] text-[#8E8A82]">请稍候...</p>
+                          </div>
+                        );
+                      }
+                      
+                      if (imageInfo.status === 'error') {
+                        // 获取 detail 信息
+                        const moduleKey = getModuleKey(activeModule.id);
+                        const detailKey = `${moduleKey}_detail`;
+                        const detailError = apiModuleErrors[detailKey];
+                        
+                        return (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
+                            <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
+                            <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
+                            <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{imageInfo.error}</p>
+                            {detailError && (
+                              <p className="text-[12px] font-medium text-red-400/40 mt-2 max-w-[280px]">{detailError}</p>
+                            )}
+                          </div>
+                        );
+                      }
+                      
+                      if (imageInfo.status === 'idle') {
+                        // idle 状态：显示"未生成"提示
+                        return (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
+                            <div className="w-16 h-16 rounded-full bg-gray-50 flex items-center justify-center mb-4 shadow-md text-gray-400"><ImageIcon size={32} /></div>
+                            <h2 className="text-[20px] font-bold text-gray-400 mb-2">尚未生成</h2>
+                            <p className="text-[14px] font-medium text-gray-400/60 leading-relaxed">{imageInfo.error}</p>
+                          </div>
+                        );
+                      }
+                      
+                      // api 或 mock 状态都显示图片
+                      return (
+                        <img 
+                          key={activeIdx + ratio} 
+                          src={imageInfo.image} 
+                          onClick={() => setFullscreen(true)} 
+                          className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" 
+                          alt="result" 
+                        />
+                      );
+                    })()}
                   </>
                 ) : status === 'uploaded' ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center animate-in fade-in">
@@ -719,16 +1039,35 @@ export default function AIStudioFinal() {
                       <div className="w-1.5 h-1.5 rounded-full bg-[#8A7BFF]" />
                       <span className="text-[11px] font-bold text-[#8A7BFF]">{activeModule.title}</span>
                     </div>
-                    <p className="text-[14px] font-medium leading-relaxed">{activeModule.advice}</p>
+                    {/* 使用 getModuleRenderInfo 获取建议，避免 API 模式显示 mock advice */}
+                    <p className="text-[14px] font-medium leading-relaxed">
+                      {getModuleRenderInfo(
+                        activeModule.id,
+                        { image: activeModule.image, advice: activeModule.advice },
+                        generatedImages,
+                        apiModuleStatus,
+                        apiModuleErrors,
+                        generateMode
+                      ).advice}
+                    </p>
                   </div>
 
                   {/* API 生成失败时不显示模块切换卡片 - 只显示用户选择的模块 */}
                   <div className="flex justify-center items-start gap-3 pt-6 pb-2 overflow-x-auto no-scrollbar">
                     {filteredModules.map((m, idx) => {
-                      const moduleId = m.id === 'image' ? 'main' : m.id;
-                      const originalIdx = MODULE_DATA.findIndex(orig => (orig.id === 'image' ? 'main' : orig.id) === moduleId);
+                      const moduleKey = getModuleKey(m.id);
+                      const originalIdx = MODULE_DATA.findIndex(orig => getModuleKey(orig.id) === moduleKey);
                       // 当前显示的模块是否在 filteredModules 中
                       const isActive = activeModule.id === m.id;
+                      // 使用 getModuleRenderInfo 获取缩略图，避免 API 模式显示 mock 图片
+                      const renderInfo = getModuleRenderInfo(
+                        m.id,
+                        { image: m.image, advice: m.advice },
+                        generatedImages,
+                        apiModuleStatus,
+                        apiModuleErrors,
+                        generateMode
+                      );
                       return (
                         <div key={m.id} className="flex flex-col items-center gap-2">
                           <button 
@@ -738,7 +1077,23 @@ export default function AIStudioFinal() {
                             className={`relative flex-shrink-0 transition-all duration-300 rounded-xl border-2 overflow-hidden ${isActive ? 'border-[#8A7BFF] scale-105 -translate-y-2 shadow-lg' : 'border-white opacity-60'}`} 
                             style={{ width: '64px', height: '85px' }}
                           >
-                            <img src={m.image} className="w-full h-full object-cover" alt={m.title} />
+                            {/* API 模式根据状态显示不同占位图，Mock 模式显示 mock 图 */}
+                            {renderInfo.status === 'mock' ? (
+                              <img src={m.image} className="w-full h-full object-cover" alt={m.title} />
+                            ) : renderInfo.status === 'loading' ? (
+                              <div className="w-full h-full bg-gray-100 flex items-center justify-center">
+                                <div className="w-4 h-4 border-2 border-[#8A7BFF] border-t-transparent rounded-full animate-spin" />
+                              </div>
+                            ) : renderInfo.status === 'error' || renderInfo.status === 'idle' ? (
+                              <div className="w-full h-full bg-gray-50 flex items-center justify-center">
+                                <span className="text-[8px] text-gray-400 text-center px-1">
+                                  {renderInfo.status === 'error' ? '失败' : '未生成'}
+                                </span>
+                              </div>
+                            ) : (
+                              // API success 状态
+                              <img src={renderInfo.image} className="w-full h-full object-cover" alt={m.title} />
+                            )}
                           </button>
                           <span className={`text-[10px] font-bold ${isActive ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}>{m.title}</span>
                         </div>
@@ -746,13 +1101,15 @@ export default function AIStudioFinal() {
                     })}
                   </div>
 
-                  {/* API 生成失败时不显示保存/导出按钮 */}
-                  <div className="flex justify-center pb-10">
-                    <div className="p-1.5 rounded-full flex gap-3 bg-white/40 shadow-inner border border-white/20">
-                      <button onClick={handleSaveClick} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white shadow-sm hover:shadow-md transition-all text-[11px] font-bold"><ImageBtn size={13} className="text-[#8E8A82]" /><span>保存图像报告</span></button>
-                      <button onClick={handleExportPDF} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2D2C2A] text-white shadow-lg hover:opacity-90 transition-all text-[11px] font-bold"><FileText size={13} /><span>导出 PDF 存档</span></button>
+                  {/* API 模式：没有成功结果时不显示保存/导出按钮 */}
+                  {!(generateMode === 'api' && Object.keys(generatedImages).length === 0) && (
+                    <div className="flex justify-center pb-10">
+                      <div className="p-1.5 rounded-full flex gap-3 bg-white/40 shadow-inner border border-white/20">
+                        <button onClick={handleSaveClick} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white shadow-sm hover:shadow-md transition-all text-[11px] font-bold"><ImageBtn size={13} className="text-[#8E8A82]" /><span>保存图像报告</span></button>
+                        <button onClick={handleExportPDF} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2D2C2A] text-white shadow-lg hover:opacity-90 transition-all text-[11px] font-bold"><FileText size={13} /><span>导出 PDF 存档</span></button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </>
               )}
             </div>
@@ -890,12 +1247,64 @@ export default function AIStudioFinal() {
               </button>
             )}
             
-            {/* 大图 */}
-            {generateMode === 'api' && generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] ? (
-              <img src={generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id]} className="max-h-[80vh] max-w-full rounded-xl border border-white/20 shadow-2xl" alt="fullscreen" />
-            ) : (
-              <img src={activeModule.image} className="max-h-[80vh] max-w-full rounded-xl border border-white/20 shadow-2xl" alt="fullscreen" />
-            )}
+            {/* 大图 - 使用 getCurrentImageInfo 获取正确的图片和状态 */}
+            {(() => {
+              const imageInfo = getCurrentImageInfo(
+                activeModule.id, 
+                activeModule.image, 
+                generatedImages,
+                apiModuleStatus,
+                apiModuleErrors,
+                generateMode
+              );
+              
+              // 全屏模式下也根据状态显示不同内容
+              if (imageInfo.status === 'loading') {
+                return (
+                  <div className="flex flex-col items-center justify-center p-10 text-center bg-black/80 rounded-xl">
+                    <Target size={48} className="text-[#8A7BFF] animate-bounce mb-4" />
+                    <p className="text-[14px] font-bold text-white">正在生成: {activeModule.title}</p>
+                  </div>
+                );
+              }
+              
+              if (imageInfo.status === 'error') {
+                // 获取 detail 信息
+                const moduleKey = getModuleKey(activeModule.id);
+                const detailKey = `${moduleKey}_detail`;
+                const detailError = apiModuleErrors[detailKey];
+                
+                return (
+                  <div className="flex flex-col items-center justify-center p-10 text-center bg-black/80 rounded-xl">
+                    <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
+                    <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
+                    <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{imageInfo.error}</p>
+                    {detailError && (
+                      <p className="text-[12px] font-medium text-red-400/40 mt-2 max-w-[280px]">{detailError}</p>
+                    )}
+                  </div>
+                );
+              }
+              
+              if (imageInfo.status === 'idle') {
+                // idle 状态：显示"未生成"提示
+                return (
+                  <div className="flex flex-col items-center justify-center p-10 text-center bg-black/80 rounded-xl">
+                    <div className="w-16 h-16 rounded-full bg-gray-50 flex items-center justify-center mb-4 shadow-md text-gray-400"><ImageIcon size={32} /></div>
+                    <h2 className="text-[20px] font-bold text-gray-400 mb-2">尚未生成</h2>
+                    <p className="text-[14px] font-medium text-gray-400/60 leading-relaxed">{imageInfo.error}</p>
+                  </div>
+                );
+              }
+              
+              return (
+                <img 
+                  src={imageInfo.image} 
+                  className="max-h-[80vh] max-w-full rounded-xl border border-white/20 shadow-2xl" 
+                  alt="fullscreen" 
+                />
+              );
+            })()}
             
             {/* 右切换按钮 */}
             {filteredModules.length > 1 && (

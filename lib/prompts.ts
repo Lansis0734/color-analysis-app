@@ -56,8 +56,8 @@ export function buildImagePrompt(
     throw new Error(`Invalid prompt key: ${key}`);
   }
 
-  // 比例在运行时追加到最终 prompt
-  return `${promptItem.prompt}\n\n请根据用户选择的画面比例自适应排版，保证人物主体完整、文字清晰、信息不拥挤。`;
+  // 比例控制由 aspect_ratio 参数单独控制，prompt 中不再包含比例描述
+  return promptItem.prompt;
 }
 
 /**
