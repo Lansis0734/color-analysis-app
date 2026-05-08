@@ -56,10 +56,8 @@ export function buildImagePrompt(
     throw new Error(`Invalid prompt key: ${key}`);
   }
 
-  // 注意：比例不在基础 prompt 里写死，由调用方在生成时自行添加
-  // 例如：可以在调用 DALL-E 或 Midjourney 时通过参数指定比例
-
-  return promptItem.prompt;
+  // 比例在运行时追加到最终 prompt
+  return `${promptItem.prompt}\n\n请根据用户选择的画面比例自适应排版，保证人物主体完整、文字清晰、信息不拥挤。`;
 }
 
 /**

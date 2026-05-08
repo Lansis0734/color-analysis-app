@@ -34,21 +34,32 @@ const MODULE_DATA = [
   { id: "outfit", title: "穿搭建议", image: "/mock-results/male-outfit-3x4.png", icon: <Shirt size={12} />, advice: "推荐有垂坠感的天然面料，强调线条感。" },
 ];
 
-// 历史记录类型定义
+// 历史记录类型定义（只保存必要字段，不保存用户上传的原始自拍）
 interface HistoryItem {
   id: string;
   createdAt: string;
   ratio: keyof typeof RATIO_VALUES;
-  gender: string;
-  uploadedImage: string;
-  resultImages: {
-    main: string;
-    makeup: string;
-    hairstyle: string;
-    color: string;
-    outfit: string;
-  }
+  mode: "mock" | "api";
+  uploadedImage: string;  // 用户上传的原始图片（用于历史列表缩略图）
+  previewImage: string;  // 当前显示的结果图（用于恢复时显示）
+  generatedImages: Record<string, string>;
+  selectedModules?: string[];  // 用户选择的模块列表（兼容旧记录）
 }
+
+// 辅助函数：获取当前模块的实际显示图片
+// API 模式优先返回 generatedImages，没有则回退 mock 图片
+// Mock 模式始终返回 mock 图片
+const getCurrentImage = (
+  moduleId: string, 
+  mockImage: string, 
+  generatedImages: Record<string, string>, 
+  mode: "mock" | "api"
+): string => {
+  if (mode === 'api' && generatedImages[moduleId]) {
+    return generatedImages[moduleId];
+  }
+  return mockImage;
+};
 
 export default function AIStudioFinal() {
   const [status, setStatus] = useState<'idle' | 'uploaded' | 'loading' | 'result'>('idle');
@@ -62,11 +73,56 @@ export default function AIStudioFinal() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   
+  // 新增：生成模式状态
+  const [generateMode, setGenerateMode] = useState<"mock" | "api">(() => {
+    if (typeof window !== 'undefined') {
+      return (localStorage.getItem('ai_studio_generate_mode') as "mock" | "api") || "mock";
+    }
+    return "mock";
+  });
+  
+  // 新增：API 生成的图片结果
+  const [generatedImages, setGeneratedImages] = useState<Record<string, string>>({});
+  
+  // 新增：API 错误信息
+  const [apiError, setApiError] = useState<string | null>(null);
+  
+  // 新增：模块选择弹窗状态
+  const [moduleSelectModal, setModuleSelectModal] = useState(false);
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  
+  // 新增：当前正在生成的模块名称
+  const [currentGeneratingModule, setCurrentGeneratingModule] = useState<string>('');
+  
   // 新增：历史记录状态
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const hasSavedThisSession = useRef(false);
 
-  const activeModule = MODULE_DATA[activeIdx];
+  // 根据用户选择的模块过滤显示
+  const filteredModules = MODULE_DATA.filter(m => {
+    const moduleId = m.id === 'image' ? 'main' : m.id;
+    return selectedModules.includes(moduleId);
+  });
+  
+  // 计算当前应该显示的模块
+  let activeModule: typeof MODULE_DATA[0];
+  if (status === 'result' && selectedModules.length > 0) {
+    // 结果状态下，使用 activeIdx 对应的模块（如果不在 selectedModules 中，则使用第一个）
+    const currentModuleId = MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id;
+    if (selectedModules.includes(currentModuleId)) {
+      activeModule = MODULE_DATA[activeIdx];
+    } else {
+      activeModule = filteredModules[0] || MODULE_DATA[0];
+    }
+  } else {
+    // 其他状态使用 activeIdx
+    activeModule = MODULE_DATA[activeIdx];
+  }
+  
+  // 保存生成模式到 localStorage
+  useEffect(() => {
+    localStorage.setItem('ai_studio_generate_mode', generateMode);
+  }, [generateMode]);
 
   // 初始化加载历史
   useEffect(() => {
@@ -82,39 +138,96 @@ export default function AIStudioFinal() {
 
   // 核心：保存历史记录逻辑
   useEffect(() => {
-    if (status === 'result' && !hasSavedThisSession.current) {
+    // API 生成失败时不保存历史记录
+    if (status === 'result' && !hasSavedThisSession.current && !(generateMode === 'api' && apiError)) {
+      // 使用 getCurrentImage 获取当前实际显示的图片作为 previewImage
+      const previewImage = getCurrentImage(
+        activeModule.id === 'image' ? 'main' : activeModule.id,
+        activeModule.image,
+        generatedImages,
+        generateMode
+      );
+      
       const newRecord: HistoryItem = {
         id: Date.now().toString(),
         createdAt: new Date().toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
         ratio: ratio,
-        gender: "男士", // mock 阶段固定
-        uploadedImage: previewUrl || "",
-        resultImages: {
-          main: MODULE_DATA[0].image,
-          makeup: MODULE_DATA[1].image,
-          hairstyle: MODULE_DATA[2].image,
-          color: MODULE_DATA[3].image,
-          outfit: MODULE_DATA[4].image,
-        }
+        mode: generateMode,
+        uploadedImage: previewUrl || '',  // 用户上传的原始图片
+        previewImage: previewImage,       // 当前显示的结果图
+        generatedImages: generatedImages,
+        selectedModules: selectedModules,
       };
 
       const updatedHistory = [newRecord, ...history].slice(0, 5);
       setHistory(updatedHistory);
-      localStorage.setItem('ai_studio_history', JSON.stringify(updatedHistory));
+      // localStorage 写入失败不影响主流程
+      try {
+        localStorage.setItem('ai_studio_history', JSON.stringify(updatedHistory));
+      } catch (e) {
+        console.error('Failed to save history to localStorage', e);
+      }
       hasSavedThisSession.current = true; // 确保本次分析只存一次
     }
     if (status === 'loading') {
       hasSavedThisSession.current = false; // 开始新分析时重置
     }
-  }, [status, history, ratio]);
+  }, [status, history, ratio, generatedImages, generateMode, activeModule]);
 
   // 加载历史记录
   const applyHistory = (item: HistoryItem) => {
     setRatio(item.ratio);
     setActiveIdx(0);
     setStatus('result');
-    // 注意：真实场景下这里需要恢复 item.resultImages 到当前显示状态
+    // 恢复 mode（兼容旧历史记录，没有 mode 则默认为 mock）
+    if (item.mode) {
+      setGenerateMode(item.mode);
+    } else {
+      setGenerateMode('mock');
+    }
+    // 恢复 generatedImages（兼容旧历史记录，没有则为空）
+    if (item.generatedImages) {
+      setGeneratedImages(item.generatedImages);
+    } else {
+      setGeneratedImages({});
+    }
+    // 恢复 selectedModules（兼容旧历史记录）
+    if (item.selectedModules && item.selectedModules.length > 0) {
+      setSelectedModules(item.selectedModules);
+    } else {
+      // 默认全选
+      const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+      setSelectedModules(allModuleIds);
+    }
   };
+
+  // 键盘左右切换支持
+  useEffect(() => {
+    if (!fullscreen) return;
+    
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (filteredModules.length <= 1) return;
+      
+      if (e.key === 'ArrowLeft') {
+        const currentIdx = filteredModules.findIndex(m => m.id === activeModule.id);
+        const prevIdx = currentIdx > 0 ? currentIdx - 1 : filteredModules.length - 1;
+        const prevModule = filteredModules[prevIdx];
+        const originalIdx = MODULE_DATA.findIndex(m => m.id === prevModule.id);
+        setActiveIdx(originalIdx);
+      } else if (e.key === 'ArrowRight') {
+        const currentIdx = filteredModules.findIndex(m => m.id === activeModule.id);
+        const nextIdx = currentIdx < filteredModules.length - 1 ? currentIdx + 1 : 0;
+        const nextModule = filteredModules[nextIdx];
+        const originalIdx = MODULE_DATA.findIndex(m => m.id === nextModule.id);
+        setActiveIdx(originalIdx);
+      } else if (e.key === 'Escape') {
+        setFullscreen(false);
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [fullscreen, filteredModules, activeModule]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
@@ -128,15 +241,184 @@ export default function AIStudioFinal() {
     setPreviewUrl(null);
     setStatus('idle');
     setActiveIdx(0);
+    setGeneratedImages({});
+    setApiError(null);
+    // 清空文件输入，否则重新上传同一文件时 onChange 不会触发
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
-  const startAnalysis = () => {
+  // Mock 模式：本地模拟生成
+  const handleMockGenerate = () => {
     setStatus('loading');
     setProgress(0);
+    setApiError(null);
+    setGeneratedImages({});
   };
 
+  // API 模式：调用真实 API
+  const handleApiGenerate = async () => {
+    setStatus('loading');
+    setProgress(0);
+    setApiError(null);
+    setGeneratedImages({});
+
+    try {
+      // 构建 FormData
+      const formData = new FormData();
+      const imageFile = fileInputRef.current?.files?.[0];
+      if (imageFile) {
+        formData.append('image', imageFile);
+      }
+      formData.append('moduleKey', MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id);
+      formData.append('ratio', ratio);
+
+      const response = await fetch('/api/generate-report', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || '生成失败');
+      }
+
+      // 保存生成的图片
+      const key = MODULE_DATA[activeIdx].id === 'image' ? 'main' : MODULE_DATA[activeIdx].id;
+      setGeneratedImages({ [key]: data.image });
+      setStatus('result');
+    } catch (error) {
+      console.error('API 生成失败:', error);
+      setApiError(error instanceof Error ? error.message : '未知错误');
+      setStatus('result');
+    }
+  };
+
+  // 打开模块选择弹窗
+  const openModuleSelect = () => {
+    // 默认全选 5 个模块
+    const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+    setSelectedModules(allModuleIds);
+    setModuleSelectModal(true);
+  };
+
+  // 确认生成
+  const confirmGenerate = () => {
+    setModuleSelectModal(false);
+    if (generateMode === 'mock') {
+      // Mock 模式也只生成用户选择的模块
+      setSelectedModules(selectedModules);
+      handleMockGenerate();
+    } else {
+      handleApiGenerateMulti();
+    }
+  };
+
+  // 点击保存按钮：只有一个模块时直接保存，否则弹出选择弹窗
+  const handleSaveClick = () => {
+    if (selectedModules.length === 1) {
+      // 只有一个模块时直接保存
+      setSaveMode('single');
+      handleSaveImageDirect();
+    } else {
+      // 多个模块时弹出选择弹窗
+      setSaveModal(true);
+    }
+  };
+
+  // 直接保存图片（不弹窗）
+  const handleSaveImageDirect = async () => {
+    setSaving(true);
+    try {
+      const currentImage = getCurrentImage(
+        activeModule.id === 'image' ? 'main' : activeModule.id,
+        activeModule.image,
+        generatedImages,
+        generateMode
+      );
+      const link = document.createElement('a');
+      link.href = currentImage;
+      link.download = `美学分析-${activeModule.title}.png`;
+      link.click();
+    } catch (error) {
+      console.error('保存失败:', error);
+    }
+    setSaving(false);
+  };
+
+  // 切换全选/取消全选
+  const toggleSelectAll = () => {
+    const allModuleIds = MODULE_DATA.map(m => m.id === 'image' ? 'main' : m.id);
+    if (selectedModules.length === allModuleIds.length) {
+      setSelectedModules([]);
+    } else {
+      setSelectedModules(allModuleIds);
+    }
+  };
+
+  // 切换单个模块
+  const toggleModule = (moduleId: string) => {
+    if (selectedModules.includes(moduleId)) {
+      setSelectedModules(selectedModules.filter(m => m !== moduleId));
+    } else {
+      setSelectedModules([...selectedModules, moduleId]);
+    }
+  };
+
+  // API 模式：多模块串行生成
+  const handleApiGenerateMulti = async () => {
+    setStatus('loading');
+    setProgress(0);
+    setApiError(null);
+    setGeneratedImages({});
+
+    const imageFile = fileInputRef.current?.files?.[0];
+    if (!imageFile) {
+      setApiError('请上传图片');
+      setStatus('result');
+      return;
+    }
+
+    // 串行生成每个模块
+    for (let i = 0; i < selectedModules.length; i++) {
+      const moduleKey = selectedModules[i];
+      const module = MODULE_DATA.find(m => (m.id === 'image' ? 'main' : m.id) === moduleKey);
+      setCurrentGeneratingModule(module?.title || '');
+
+      try {
+        const formData = new FormData();
+        formData.append('image', imageFile);
+        formData.append('moduleKey', moduleKey);
+        formData.append('ratio', ratio);
+
+        const response = await fetch('/api/generate-report', {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || '生成失败');
+        }
+
+        // 成功写入 generatedImages，不清空之前的结果
+        setGeneratedImages(prev => ({ ...prev, [moduleKey]: data.image }));
+      } catch (error) {
+        console.error(`模块 ${moduleKey} 生成失败:`, error);
+        // 继续生成下一个模块，不清空已成功的结果
+      }
+    }
+
+    setCurrentGeneratingModule('');
+    setStatus('result');
+  };
+
+  // Mock 模式的 loading 效果
   useEffect(() => {
-    if (status === 'loading') {
+    if (status === 'loading' && generateMode === 'mock') {
       const timer = setInterval(() => {
         setProgress(p => {
           if (p >= 100) { clearInterval(timer); setTimeout(() => setStatus('result'), 600); return 100; }
@@ -145,22 +427,32 @@ export default function AIStudioFinal() {
       }, 30);
       return () => clearInterval(timer);
     }
-  }, [status]);
+  }, [status, generateMode]);
 
   const handleSaveImage = async () => {
     setSaving(true);
     try {
       if (saveMode === 'single') {
-        // 保存当前单张图片
+        // 保存当前单张图片：优先使用实际显示的图片
+        const currentImage = getCurrentImage(
+          activeModule.id === 'image' ? 'main' : activeModule.id,
+          activeModule.image,
+          generatedImages,
+          generateMode
+        );
         const link = document.createElement('a');
-        link.href = activeModule.image;
+        link.href = currentImage;
         link.download = `美学分析-${activeModule.title}.png`;
         link.click();
       } else {
-        // 保存全部 5 张图片为 zip
+        // 保存用户选择的模块图片为 zip
         const zip = new JSZip();
         for (const m of MODULE_DATA) {
-          const response = await fetch(m.image);
+          const moduleKey = m.id === 'image' ? 'main' : m.id;
+          // 只保存用户选择的模块
+          if (!selectedModules.includes(moduleKey)) continue;
+          const currentImage = getCurrentImage(moduleKey, m.image, generatedImages, generateMode);
+          const response = await fetch(currentImage);
           const blob = await response.blob();
           zip.file(`美学分析-${m.title}.png`, blob);
         }
@@ -190,11 +482,20 @@ export default function AIStudioFinal() {
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
       
-      for (let i = 0; i < MODULE_DATA.length; i++) {
+      // 只导出用户选择的模块
+      const modulesToExport = MODULE_DATA.filter(m => {
+        const moduleKey = m.id === 'image' ? 'main' : m.id;
+        return selectedModules.includes(moduleKey);
+      });
+      
+      for (let i = 0; i < modulesToExport.length; i++) {
         if (i > 0) pdf.addPage();
         
-        const m = MODULE_DATA[i];
-        const response = await fetch(m.image);
+        const m = modulesToExport[i];
+        const moduleKey = m.id === 'image' ? 'main' : m.id;
+        // 优先使用实际显示的图片
+        const currentImage = getCurrentImage(moduleKey, m.image, generatedImages, generateMode);
+        const response = await fetch(currentImage);
         const blob = await response.blob();
         const base64 = await new Promise<string>((resolve) => {
           const reader = new FileReader();
@@ -225,7 +526,7 @@ export default function AIStudioFinal() {
           <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-lg" style={{ background: `linear-gradient(135deg, ${THEME.accent}, #A59AFF)` }}>
             <Scan size={18} />
           </div>
-          <h1 className="text-[16px] font-bold tracking-tight">智像 AI 美学工作室</h1>
+          <h1 className="text-[16px] font-bold tracking-tight">AI 美学分析</h1>
         </div>
         
         <a href="https://github.com" target="_blank" className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/50 border border-white/60 text-[12px] font-medium text-[#8E8A82] hover:bg-white transition-all shadow-sm">
@@ -239,7 +540,7 @@ export default function AIStudioFinal() {
         {/* 左侧控制台布局 */}
         <section className="lg:col-span-4 space-y-6">
           <div className="p-6 rounded-[28px]" style={{ backgroundColor: THEME.card, boxShadow: THEME.emboss, border: THEME.border }}>
-            <h3 className="text-[11px] font-bold text-[#8E8A82] mb-5 uppercase tracking-widest opacity-60">控制面板</h3>
+            <h3 className="text-[11px] font-bold text-[#8E8A82] mb-5 uppercase tracking-widest opacity-60">输入信息</h3>
 
             <div onClick={() => status !== 'loading' && fileInputRef.current?.click()} className="group relative cursor-pointer mb-6 overflow-hidden rounded-[20px] transition-all active:scale-[0.98]" style={{ boxShadow: THEME.inset }}>
               <div className="aspect-[4/3] flex flex-col items-center justify-center bg-white/5">
@@ -264,7 +565,7 @@ export default function AIStudioFinal() {
               </div>
             </div>
 
-            <button disabled={status === 'idle' || status === 'loading'} onClick={status === 'result' ? handleReset : startAnalysis} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-[#2D2C2A] text-white shadow-xl hover:opacity-90 active:scale-95'}`}>
+            <button disabled={status === 'idle' || status === 'loading'} onClick={status === 'result' ? handleReset : openModuleSelect} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-[#2D2C2A] text-white shadow-xl hover:opacity-90 active:scale-95'}`}>
               {status === 'loading' ? '正在分析报告...' : status === 'result' ? <><RotateCcw size={16}/>重新测试</> : <><Play size={16} fill="currentColor"/>开始生成分析报告</>}
             </button>
           </div>
@@ -287,7 +588,7 @@ export default function AIStudioFinal() {
                     className="flex items-center gap-3 p-2 rounded-xl hover:bg-white/40 cursor-pointer transition-all group"
                    >
                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-200 shadow-sm flex-shrink-0">
-                        <img src={item.uploadedImage} className="w-full h-full object-cover" alt="history" />
+                        <img src={item.uploadedImage || item.previewImage} className="w-full h-full object-cover" alt="history" />
                      </div>
                      <div className="flex-1 min-w-0">
                         <div className="flex justify-between items-center mb-0.5">
@@ -295,7 +596,7 @@ export default function AIStudioFinal() {
                           <span className="text-[8px] font-medium text-[#8E8A82]">{item.createdAt}</span>
                         </div>
                         <div className="flex gap-1">
-                           <span className="px-1.5 py-0.5 rounded-md bg-white/60 text-[8px] font-bold text-[#8A7BFF]">{item.gender}</span>
+                           <span className="px-1.5 py-0.5 rounded-md bg-white/60 text-[8px] font-bold text-[#8A7BFF]">{item.mode === 'api' ? 'API' : 'Mock'}</span>
                            <span className="px-1.5 py-0.5 rounded-md bg-white/60 text-[8px] font-bold text-[#8E8A82]">已存档</span>
                         </div>
                      </div>
@@ -305,12 +606,41 @@ export default function AIStudioFinal() {
             </div>
           )}
 
-          <div className="px-6 py-4 rounded-[20px] flex items-center justify-between" style={{ backgroundColor: THEME.card, boxShadow: THEME.emboss, border: THEME.border }}>
-            <div className="flex items-center gap-3">
-              <div className={`w-2 h-2 rounded-full ${status === 'loading' ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}`} />
-              <span className="text-[10px] font-bold text-[#8E8A82] uppercase tracking-wider">Engine Status: {status === 'loading' ? 'Processing' : 'OK'}</span>
+          {/* 合并：Engine Status + 生成模式切换 */}
+          <div className="p-5 rounded-[20px]" style={{ backgroundColor: THEME.card, boxShadow: THEME.emboss, border: THEME.border }}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div className={`w-2 h-2 rounded-full ${
+                  status === 'loading' ? 'bg-amber-400 animate-pulse' : 
+                  generateMode === 'api' && apiError ? 'bg-red-400' : 'bg-emerald-400'
+                }`} />
+                <span className="text-[10px] font-bold text-[#8E8A82] uppercase tracking-wider">
+                  状态: {
+                    status === 'loading' ? '处理中' : 
+                    generateMode === 'api' && apiError ? '错误' : '正常'
+                  }
+                </span>
+              </div>
+              <span className="text-[9px] font-medium text-[#8E8A82] opacity-40">V2.1.0-RC</span>
             </div>
-            <span className="text-[9px] font-medium text-[#8E8A82] opacity-40">V2.1.0-RC</span>
+            <div className="flex gap-2 relative z-10">
+              <button 
+                type="button"
+                onClick={() => setGenerateMode('mock')} 
+                className={`flex-1 h-9 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${generateMode === 'mock' ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}
+                style={{ boxShadow: generateMode === 'mock' ? THEME.inset : "none", backgroundColor: generateMode === 'mock' ? "transparent" : "rgba(255,255,255,0.4)" }}
+              >
+                Mock
+              </button>
+              <button 
+                type="button"
+                onClick={() => setGenerateMode('api')} 
+                className={`flex-1 h-9 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${generateMode === 'api' ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}
+                style={{ boxShadow: generateMode === 'api' ? THEME.inset : "none", backgroundColor: generateMode === 'api' ? "transparent" : "rgba(255,255,255,0.4)" }}
+              >
+                API
+              </button>
+            </div>
           </div>
         </section>
 
@@ -329,14 +659,40 @@ export default function AIStudioFinal() {
               <div className="w-full h-full relative">
                 {status === 'loading' && (
                   <div className="absolute inset-0 bg-white/80 backdrop-blur-md flex flex-col items-center justify-center z-10 p-10 text-center">
-                    <Target size={32} className="text-[#8A7BFF] animate-bounce mb-6" />
+                    <Target size={32} className="text-[#8A7BFF] animate-bounce mb-4" />
+                    {currentGeneratingModule && generateMode === 'api' && (
+                      <p className="text-[12px] font-bold text-[#8A7BFF] mb-4">正在生成: {currentGeneratingModule}</p>
+                    )}
                     <div className="w-48 h-1 bg-[#DCDAD2] rounded-full overflow-hidden">
                       <div className="h-full bg-[#8A7BFF] transition-all" style={{ width: `${progress}%` }} />
                     </div>
                   </div>
                 )}
                 {status === 'result' ? (
-                  <img key={activeIdx + ratio} src={activeModule.image} onClick={() => setFullscreen(true)} className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" alt="result" />
+                  <>
+                    {/* API 模式：显示生成的图片或错误信息 */}
+                    {generateMode === 'api' && (generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] || apiError) ? (
+                      generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] ? (
+                        <img key={activeIdx + ratio} src={generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id]} onClick={() => setFullscreen(true)} className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" alt="result" />
+                      ) : (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
+                          <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
+                          <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
+                          <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{apiError}</p>
+                        </div>
+                      )
+                    ) : generateMode === 'api' && apiError ? (
+                      /* API 模式生成失败时：不显示任何图片 */
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center bg-white/80">
+                        <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4 shadow-md text-red-400"><X size={32} /></div>
+                        <h2 className="text-[20px] font-bold text-red-400 mb-2">生成失败</h2>
+                        <p className="text-[14px] font-medium text-red-400/60 leading-relaxed">{apiError}</p>
+                      </div>
+                    ) : (
+                      /* Mock 模式：显示本地 mock 图片 */
+                      <img key={activeIdx + ratio} src={activeModule.image} onClick={() => setFullscreen(true)} className="w-full h-full object-cover animate-in fade-in duration-700 cursor-zoom-in" alt="result" />
+                    )}
+                  </>
                 ) : status === 'uploaded' ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-10 text-center animate-in fade-in">
                     <div className="w-16 h-16 rounded-full bg-white flex items-center justify-center mb-4 shadow-md text-[#8A7BFF]"><CheckCircle2 size={32} /></div>
@@ -346,7 +702,7 @@ export default function AIStudioFinal() {
                 ) : (
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8E8A82]/30 p-10 text-center">
                     <ImageIcon size={48} strokeWidth={1} className="mb-4 opacity-20" />
-                    <p className="text-[13px] font-bold opacity-40 tracking-wider uppercase">待分析照片上传</p>
+                    <p className="text-[13px] font-bold opacity-40 tracking-wider uppercase">等待上传图片</p>
                   </div>
                 )}
               </div>
@@ -355,35 +711,50 @@ export default function AIStudioFinal() {
 
           {status === 'result' && (
             <div className="w-full space-y-6 animate-in slide-in-from-bottom-8">
-              <div className="text-center space-y-3 bg-white/30 p-5 rounded-[24px] max-w-lg mx-auto border border-white/40 shadow-sm">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white shadow-xs border border-white/60">
-                   <div className="w-1.5 h-1.5 rounded-full bg-[#8A7BFF]" />
-                   <span className="text-[11px] font-bold text-[#8A7BFF]">{activeModule.title}</span>
-                </div>
-                <p className="text-[14px] font-medium leading-relaxed">{activeModule.advice}</p>
-              </div>
-
-              <div className="flex justify-center items-start gap-3 pt-6 pb-2 overflow-x-auto no-scrollbar">
-                {MODULE_DATA.map((m, i) => (
-                  <div key={m.id} className="flex flex-col items-center gap-2">
-                    <button 
-                      onClick={() => setActiveIdx(i)} 
-                      className={`relative flex-shrink-0 transition-all duration-300 rounded-xl border-2 overflow-hidden ${activeIdx === i ? 'border-[#8A7BFF] scale-105 -translate-y-2 shadow-lg' : 'border-white opacity-60'}`} 
-                      style={{ width: '64px', height: '85px' }}
-                    >
-                      <img src={m.image} className="w-full h-full object-cover" alt={m.title} />
-                    </button>
-                    <span className={`text-[10px] font-bold ${activeIdx === i ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}>{m.title}</span>
+              {/* API 生成失败时不显示形象综述 */}
+              {!(generateMode === 'api' && apiError) && (
+                <>
+                  <div className="text-center space-y-3 bg-white/30 p-5 rounded-[24px] max-w-lg mx-auto border border-white/40 shadow-sm">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white shadow-xs border border-white/60">
+                      <div className="w-1.5 h-1.5 rounded-full bg-[#8A7BFF]" />
+                      <span className="text-[11px] font-bold text-[#8A7BFF]">{activeModule.title}</span>
+                    </div>
+                    <p className="text-[14px] font-medium leading-relaxed">{activeModule.advice}</p>
                   </div>
-                ))}
-              </div>
 
-              <div className="flex justify-center pb-10">
-                 <div className="p-1.5 rounded-full flex gap-3 bg-white/40 shadow-inner border border-white/20">
-                    <button onClick={() => setSaveModal(true)} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white shadow-sm hover:shadow-md transition-all text-[11px] font-bold"><ImageBtn size={13} className="text-[#8E8A82]" /><span>保存图像报告</span></button>
-                    <button onClick={handleExportPDF} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2D2C2A] text-white shadow-lg hover:opacity-90 transition-all text-[11px] font-bold"><FileText size={13} /><span>导出 PDF 存档</span></button>
-                 </div>
-              </div>
+                  {/* API 生成失败时不显示模块切换卡片 - 只显示用户选择的模块 */}
+                  <div className="flex justify-center items-start gap-3 pt-6 pb-2 overflow-x-auto no-scrollbar">
+                    {filteredModules.map((m, idx) => {
+                      const moduleId = m.id === 'image' ? 'main' : m.id;
+                      const originalIdx = MODULE_DATA.findIndex(orig => (orig.id === 'image' ? 'main' : orig.id) === moduleId);
+                      // 当前显示的模块是否在 filteredModules 中
+                      const isActive = activeModule.id === m.id;
+                      return (
+                        <div key={m.id} className="flex flex-col items-center gap-2">
+                          <button 
+                            onClick={() => {
+                              setActiveIdx(originalIdx);
+                            }} 
+                            className={`relative flex-shrink-0 transition-all duration-300 rounded-xl border-2 overflow-hidden ${isActive ? 'border-[#8A7BFF] scale-105 -translate-y-2 shadow-lg' : 'border-white opacity-60'}`} 
+                            style={{ width: '64px', height: '85px' }}
+                          >
+                            <img src={m.image} className="w-full h-full object-cover" alt={m.title} />
+                          </button>
+                          <span className={`text-[10px] font-bold ${isActive ? 'text-[#8A7BFF]' : 'text-[#8E8A82]'}`}>{m.title}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* API 生成失败时不显示保存/导出按钮 */}
+                  <div className="flex justify-center pb-10">
+                    <div className="p-1.5 rounded-full flex gap-3 bg-white/40 shadow-inner border border-white/20">
+                      <button onClick={handleSaveClick} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-white shadow-sm hover:shadow-md transition-all text-[11px] font-bold"><ImageBtn size={13} className="text-[#8E8A82]" /><span>保存图像报告</span></button>
+                      <button onClick={handleExportPDF} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2D2C2A] text-white shadow-lg hover:opacity-90 transition-all text-[11px] font-bold"><FileText size={13} /><span>导出 PDF 存档</span></button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </section>
@@ -399,6 +770,80 @@ export default function AIStudioFinal() {
         .slide-in-from-bottom-8 { animation: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
         .slide-in-from-bottom-4 { animation: slide-up 0.3s ease-out; }
       `}</style>
+
+      {/* 模块选择弹窗 */}
+      {moduleSelectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm px-4" onClick={() => setModuleSelectModal(false)}>
+          <div className="w-full max-w-[360px] rounded-[24px] bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-[#2D2C2A] mb-4">选择生成模块</h3>
+            
+            {/* 全选/取消全选按钮 */}
+            <button 
+              onClick={toggleSelectAll} 
+              className="text-[12px] font-bold text-[#8A7BFF] mb-4 hover:opacity-80 transition-opacity"
+            >
+              {selectedModules.length === 5 ? '取消全选' : '全选'}
+            </button>
+            
+            {/* 模块选项列表 */}
+            <div className="space-y-3 mb-6">
+              {[
+                { id: 'main', emoji: '🧑', label: '形象分析' },
+                { id: 'makeup', emoji: '💄', label: '妆容分析' },
+                { id: 'hair', emoji: '💇', label: '发型分析' },
+                { id: 'color', emoji: '🎨', label: '色彩分析' },
+                { id: 'outfit', emoji: '👕', label: '穿搭分析' },
+              ].map((item) => (
+                <div 
+                  key={item.id}
+                  onClick={() => toggleModule(item.id)}
+                  className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                    selectedModules.includes(item.id) 
+                      ? 'border-[#8A7BFF] bg-[#8A7BFF]/5' 
+                      : 'border-gray-100 hover:bg-gray-50'
+                  }`}
+                >
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${
+                    selectedModules.includes(item.id) 
+                      ? 'border-[#8A7BFF] bg-[#8A7BFF]' 
+                      : 'border-gray-200'
+                  }`}>
+                    {selectedModules.includes(item.id) && (
+                      <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                      </svg>
+                    )}
+                  </div>
+                  <span className="text-[14px] text-[#2D2C2A]">{item.emoji} {item.label}</span>
+                </div>
+              ))}
+            </div>
+            
+            {/* API 模式提示 */}
+            {generateMode === 'api' && (
+              <p className="text-[11px] text-[#8E8A82] mb-4">
+                API 模式会按所选模块逐个生成，选择越多成本越高。
+              </p>
+            )}
+            
+            {/* 按钮 */}
+            <div className="flex gap-3">
+              <button onClick={() => setModuleSelectModal(false)} className="flex-1 py-2.5 rounded-xl border border-gray-200 text-[#8E8A82] font-bold text-[12px]">取消</button>
+              <button 
+                onClick={confirmGenerate} 
+                disabled={selectedModules.length === 0}
+                className={`flex-1 py-2.5 rounded-xl font-bold text-[12px] shadow-lg ${
+                  selectedModules.length === 0 
+                    ? 'bg-gray-200 text-gray-400 cursor-not-allowed' 
+                    : 'bg-[#8A7BFF] text-white hover:opacity-90'
+                }`}
+              >
+                确认生成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 全屏与模态框保持原样 */}
       {saveModal && (
@@ -423,9 +868,59 @@ export default function AIStudioFinal() {
 
       {fullscreen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4" onClick={() => setFullscreen(false)}>
-          <div className="relative max-h-full max-w-full">
-            <img src={activeModule.image} className="max-h-[90vh] rounded-xl border border-white/20 shadow-2xl" alt="fullscreen" />
-            <button className="absolute -top-12 right-0 text-white flex items-center gap-2 opacity-70 hover:opacity-100 font-bold">
+          {/* 导航容器 */}
+          <div className="relative w-full max-w-4xl flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            
+            {/* 左切换按钮 */}
+            {filteredModules.length > 1 && (
+              <button 
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const currentIdx = filteredModules.findIndex(m => m.id === activeModule.id);
+                  const prevIdx = currentIdx > 0 ? currentIdx - 1 : filteredModules.length - 1;
+                  const prevModule = filteredModules[prevIdx];
+                  const originalIdx = MODULE_DATA.findIndex(m => m.id === prevModule.id);
+                  setActiveIdx(originalIdx);
+                }}
+                className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-16 text-white/70 hover:text-white transition-all p-3 rounded-full hover:bg-white/10"
+              >
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+            )}
+            
+            {/* 大图 */}
+            {generateMode === 'api' && generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id] ? (
+              <img src={generatedImages[activeModule.id === 'image' ? 'main' : activeModule.id]} className="max-h-[80vh] max-w-full rounded-xl border border-white/20 shadow-2xl" alt="fullscreen" />
+            ) : (
+              <img src={activeModule.image} className="max-h-[80vh] max-w-full rounded-xl border border-white/20 shadow-2xl" alt="fullscreen" />
+            )}
+            
+            {/* 右切换按钮 */}
+            {filteredModules.length > 1 && (
+              <button 
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const currentIdx = filteredModules.findIndex(m => m.id === activeModule.id);
+                  const nextIdx = currentIdx < filteredModules.length - 1 ? currentIdx + 1 : 0;
+                  const nextModule = filteredModules[nextIdx];
+                  const originalIdx = MODULE_DATA.findIndex(m => m.id === nextModule.id);
+                  setActiveIdx(originalIdx);
+                }}
+                className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-16 text-white/70 hover:text-white transition-all p-3 rounded-full hover:bg-white/10"
+              >
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              </button>
+            )}
+            
+            {/* 关闭按钮 */}
+            <button 
+              onClick={() => setFullscreen(false)} 
+              className="absolute -top-12 right-0 text-white flex items-center gap-2 opacity-70 hover:opacity-100 font-bold"
+            >
                <X size={20} /> <span className="text-sm">关闭预览</span>
             </button>
           </div>
