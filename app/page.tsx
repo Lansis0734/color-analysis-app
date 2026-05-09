@@ -770,12 +770,43 @@ export default function AIStudioFinal() {
           reader.readAsDataURL(blob);
         });
         
-        const imgWidth = pageWidth - 20;
-        const imgHeight = (imgWidth * 4) / 3;
-        const x = 10;
-        const y = (pageHeight - imgHeight) / 2;
+        // 读取图片原始尺寸，计算等比缩放
+        const img = new Image();
+        img.src = base64;
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("Failed to load image for PDF export"));
+        });
         
-        pdf.addImage(base64, 'PNG', x, y, imgWidth, imgHeight);
+        const imageRatio = img.naturalWidth / img.naturalHeight;
+        
+        const margin = 10;
+        const maxWidth = pageWidth - margin * 2;
+        const maxHeight = pageHeight - margin * 2;
+        const boxRatio = maxWidth / maxHeight;
+        
+        let drawWidth;
+        let drawHeight;
+        
+        if (boxRatio > imageRatio) {
+          // 高度先撑满
+          drawHeight = maxHeight;
+          drawWidth = drawHeight * imageRatio;
+        } else {
+          // 宽度先撑满
+          drawWidth = maxWidth;
+          drawHeight = drawWidth / imageRatio;
+        }
+        
+        const x = margin + (maxWidth - drawWidth) / 2;
+        const y = margin + (maxHeight - drawHeight) / 2;
+        
+        // 根据实际图片格式选择 JPEG 或 PNG
+        const imageFormat = base64.startsWith("data:image/jpeg") || base64.startsWith("data:image/jpg")
+          ? "JPEG"
+          : "PNG";
+        
+        pdf.addImage(base64, imageFormat, x, y, drawWidth, drawHeight);
       }
       
       pdf.save('美学分析报告.pdf');
