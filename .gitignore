@@ -30,8 +30,17 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
+# env files (do NOT commit real keys)
+.env
+.env.local
+.env.*.local
+
+# exports and downloads
+*.zip
+*.pdf
+exports/
+downloads/
+generated/
 
 # vercel
 .vercel

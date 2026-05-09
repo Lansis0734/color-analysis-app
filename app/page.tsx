@@ -18,7 +18,8 @@ const THEME = {
   textSub: "#8E8A82",
   emboss: "8px 8px 16px #d8d6d2, -8px -8px 16px #ffffff",
   inset: "inset 3px 3px 6px #d8d6d2, inset -3px -3px 6px #ffffff",
-  border: "1px solid rgba(255,255,255,0.6)"
+  border: "1px solid rgba(255,255,255,0.8)",
+  cardGlow: "0 4px 24px rgba(138, 123, 255, 0.06)"
 };
 
 const RATIO_VALUES = {
@@ -255,16 +256,14 @@ export default function AIStudioFinal() {
 
   // 根据用户选择的模块过滤显示
   const filteredModules = MODULE_DATA.filter(m => {
-    const moduleKey = getModuleKey(m.id);
-    return selectedModules.includes(moduleKey);
+    return selectedModules.includes(m.id);
   });
   
   // 计算当前应该显示的模块
   let activeModule: typeof MODULE_DATA[0];
   if (status === 'result' && selectedModules.length > 0) {
     // 结果状态下，使用 activeIdx 对应的模块（如果不在 selectedModules 中，则使用第一个）
-    const currentModuleKey = getModuleKey(MODULE_DATA[activeIdx].id);
-    if (selectedModules.includes(currentModuleKey)) {
+    if (selectedModules.includes(MODULE_DATA[activeIdx].id)) {
       activeModule = MODULE_DATA[activeIdx];
     } else {
       activeModule = filteredModules[0] || MODULE_DATA[0];
@@ -373,8 +372,8 @@ export default function AIStudioFinal() {
     if (item.selectedModules && item.selectedModules.length > 0) {
       setSelectedModules(item.selectedModules);
     } else {
-      // 默认全选 - 使用 getModuleKey 确保格式正确
-      const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
+      // 默认全选 - 使用 UI id
+      const allModuleIds = MODULE_DATA.map(m => m.id);
       setSelectedModules(allModuleIds);
     }
   };
@@ -479,8 +478,8 @@ export default function AIStudioFinal() {
 
   // 打开模块选择弹窗
   const openModuleSelect = () => {
-    // 默认全选 5 个模块
-    const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
+    // 默认全选 5 个模块 - 使用 UI id
+    const allModuleIds = MODULE_DATA.map(m => m.id);
     setSelectedModules(allModuleIds);
     setModuleSelectModal(true);
   };
@@ -538,9 +537,9 @@ export default function AIStudioFinal() {
     setSaving(false);
   };
 
-  // 切换全选/取消全选
+  // 切换全选/取消全选 - 使用 UI id
   const toggleSelectAll = () => {
-    const allModuleIds = MODULE_DATA.map(m => getModuleKey(m.id));
+    const allModuleIds = MODULE_DATA.map(m => m.id);
     if (selectedModules.length === allModuleIds.length) {
       setSelectedModules([]);
     } else {
@@ -589,7 +588,8 @@ export default function AIStudioFinal() {
 
     // 串行生成每个模块
     for (let i = 0; i < selectedModules.length; i++) {
-      const moduleKey = selectedModules[i];
+      // 使用 getModuleKey 确保 moduleKey 格式正确（如 hair -> hairstyle）
+      const moduleKey = getModuleKey(selectedModules[i]);
       const module = MODULE_DATA.find(m => getModuleKey(m.id) === moduleKey);
       setCurrentGeneratingModule(module?.title || '');
       
@@ -717,10 +717,9 @@ export default function AIStudioFinal() {
         // 保存用户选择的模块图片为 zip
         const zip = new JSZip();
         for (const m of MODULE_DATA) {
-          const moduleKey = getModuleKey(m.id);
-          // 只保存用户选择的模块
-          if (!selectedModules.includes(moduleKey)) continue;
-          const currentImage = getCurrentImage(moduleKey, m.image, generatedImages, generateMode);
+          // 只保存用户选择的模块 - 使用 UI id
+          if (!selectedModules.includes(m.id)) continue;
+          const currentImage = getCurrentImage(m.id, m.image, generatedImages, generateMode);
           const response = await fetch(currentImage);
           const blob = await response.blob();
           zip.file(`美学分析-${m.title}.png`, blob);
@@ -751,10 +750,9 @@ export default function AIStudioFinal() {
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
       
-      // 只导出用户选择的模块
+      // 只导出用户选择的模块 - 使用 UI id
       const modulesToExport = MODULE_DATA.filter(m => {
-        const moduleKey = getModuleKey(m.id);
-        return selectedModules.includes(moduleKey);
+        return selectedModules.includes(m.id);
       });
       
       for (let i = 0; i < modulesToExport.length; i++) {
@@ -788,11 +786,17 @@ export default function AIStudioFinal() {
   };
 
   return (
-    <div className="min-h-screen p-4 md:p-8 font-sans" style={{ backgroundColor: THEME.bg, color: THEME.textMain }}>
+    <div className="min-h-screen p-4 md:p-8 font-sans relative" style={{ backgroundColor: THEME.bg, color: THEME.textMain }}>
+      {/* 氛围光晕 - pointer-events-none */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 0 }}>
+        <div className="absolute top-0 left-1/4 w-96 h-96 bg-purple-100/30 rounded-full blur-3xl" />
+        <div className="absolute bottom-0 right-1/4 w-80 h-80 bg-orange-100/20 rounded-full blur-3xl" />
+        <div className="absolute top-1/2 left-0 w-64 h-64 bg-blue-50/15 rounded-full blur-3xl" />
+      </div>
       
-      <header className="max-w-6xl mx-auto flex justify-between items-center mb-6 lg:mb-10">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-lg" style={{ background: `linear-gradient(135deg, ${THEME.accent}, #A59AFF)` }}>
+      <header className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6 lg:mb-10 relative" style={{ zIndex: 1 }}>
+        <div className="flex items-center gap-3 flex-wrap max-w-full">
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-lg flex-shrink-0" style={{ background: `linear-gradient(135deg, ${THEME.accent}, #A59AFF)` }}>
             <Scan size={18} />
           </div>
           <h1 className="text-[16px] font-bold tracking-tight">AI 美学分析</h1>
@@ -806,7 +810,7 @@ export default function AIStudioFinal() {
           </span>
         </div>
         
-        <a href="https://github.com" target="_blank" className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/50 border border-white/60 text-[12px] font-medium text-[#8E8A82] hover:bg-white transition-all shadow-sm">
+        <a href="https://github.com" target="_blank" className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/50 border border-white/60 text-[12px] font-medium text-[#8E8A82] hover:bg-white transition-all shadow-sm flex-shrink-0 whitespace-nowrap">
           <svg height="14" width="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
           <span>Star on GitHub</span>
         </a>
@@ -842,7 +846,7 @@ export default function AIStudioFinal() {
               </div>
             </div>
 
-            <button disabled={status === 'loading'} onClick={status === 'result' ? handleReset : openModuleSelect} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-[#2D2C2A] text-white shadow-xl hover:opacity-90 active:scale-95'}`}>
+            <button disabled={status === 'loading'} onClick={status === 'result' ? handleReset : openModuleSelect} className={`w-full py-4 rounded-2xl flex items-center justify-center gap-3 transition-all font-bold text-[14px] ${status === 'idle' ? 'bg-gray-200 text-gray-400' : 'bg-gradient-to-br from-[#2D2C2A] to-[#3D3C3A] text-white shadow-xl hover:shadow-2xl hover:-translate-y-0.5 active:scale-95'}`}>
               {status === 'loading' ? '正在分析报告...' : status === 'result' ? <><RotateCcw size={16}/>重新测试</> : <><Play size={16} fill="currentColor"/>开始生成分析报告</>}
             </button>
           </div>
@@ -890,7 +894,7 @@ export default function AIStudioFinal() {
                 <div className={`w-2 h-2 rounded-full ${
                   status === 'loading' ? 'bg-amber-400 animate-pulse' : 
                   generateMode === 'api' && apiError ? 'bg-red-400' : 'bg-emerald-400'
-                }`} />
+                } ${status !== 'loading' ? 'shadow-[0_0_8px_currentColor]' : ''}`} />
                 <span className="text-[10px] font-bold text-[#8E8A82] uppercase tracking-wider">
                   状态: {
                     status === 'loading' ? '处理中' : 
@@ -1145,7 +1149,7 @@ export default function AIStudioFinal() {
             {/* 模块选项列表 */}
             <div className="space-y-3 mb-6">
               {[
-                { id: 'main', emoji: '🧑', label: '形象分析' },
+                { id: 'image', emoji: '🧑', label: '形象分析' },
                 { id: 'makeup', emoji: '💄', label: '妆容分析' },
                 { id: 'hair', emoji: '💇', label: '发型分析' },
                 { id: 'color', emoji: '🎨', label: '色彩分析' },

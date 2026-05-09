@@ -1,24 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  /* 深色 AI SaaS 主题 */
-  --background: #0a0a0f;
-  --foreground: #f0f0f5;
-  --surface: #13131f;
-  --surface-elevated: #1a1a29;
-  --border: #2a2a3f;
-  --border-subtle: #1f1f33;
-  --primary: #7c5cff;
-  --primary-hover: #8b73ff;
-  --accent: #00d4aa;
-  --accent-hover: #00e6b8;
-  --text-primary: #ffffff;
-  --text-secondary: #a0a0b8;
-  --text-muted: #6b6b85;
-  --gradient-start: #1a1a2e;
-  --gradient-end: #0f0f1a;
-  --glow-primary: rgba(124, 92, 255, 0.3);
-  --glow-accent: rgba(0, 212, 170, 0.2);
+  /* 浅色柔性主题 - 与 page.tsx 的 THEME.bg 一致 */
+  --background: #EFEDE8;
+  --foreground: #2D2C2A;
+  --surface: #F4F2EE;
+  --surface-elevated: #ffffff;
+  --border: rgba(255, 255, 255, 0.8);
+  --border-subtle: #e5e3df;
+  --primary: #8A7BFF;
+  --primary-hover: #9B8FFF;
+  --accent: #8A7BFF;
+  --accent-hover: #9B8FFF;
+  --text-primary: #2D2C2A;
+  --text-secondary: #8E8A82;
+  --text-muted: #a5a39d;
+  --gradient-start: #EFEDE8;
+  --gradient-end: #E8E6E2;
+  --glow-primary: rgba(138, 123, 255, 0.15);
+  --glow-accent: rgba(138, 123, 255, 0.1);
 }
 
 @theme inline {
@@ -43,12 +43,17 @@
   box-sizing: border-box;
 }
 
+html {
+  background: var(--background);
+}
+
 body {
   background: linear-gradient(180deg, var(--gradient-start), var(--gradient-end));
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
 }
 
 button,
