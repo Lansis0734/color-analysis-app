@@ -4,10 +4,13 @@
 
 ## 1. API 图生图比例限制
 
-- GPTsAPI `image-edit` 对 `aspect_ratio` 参数的支持可能不稳定
-- 3:4 比例通常正常输出
-- 4:3 比例可能仍输出 1:1
-- 当前 Demo 不做 sharp 预处理或生成后裁切
+当前比例限制来自 GPTsAPI image-edit 的实际测试，不代表 OpenAI 官方 API 的限制。
+
+已观察到：
+- 3:4 在部分测试中可以正常输出竖图
+- 4:3 即使传入 aspect_ratio，也可能仍输出 1:1
+- 该问题可能与 GPTsAPI 中转接口对 aspect_ratio 的支持有关
+- 当前 Demo 不做 sharp 预处理、不做生成后裁切、不做图文分层
 - 后续产品化可考虑在前端叠加真实文字层
 
 ## 2. 中文小字限制

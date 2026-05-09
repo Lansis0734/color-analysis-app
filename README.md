@@ -58,7 +58,7 @@ cp .env.example .env.local
 2. 配置 `.env.local`：
 
 ```env
-# GPTsAPI
+# Image API Provider (当前默认: GPTsAPI 第三方中转)
 GPTSAPI_API_KEY=your_api_key_here
 GPTSAPI_BASE_URL=https://api.gptsapi.net
 GPTSAPI_IMAGE_MODEL=gpt-image-2-plus
@@ -70,6 +70,14 @@ R2_SECRET_ACCESS_KEY=your_secret_access_key
 R2_BUCKET_NAME=color-analysis-temp
 R2_PRESIGNED_URL_EXPIRES=600
 ```
+
+### 关于 Image API Provider
+
+本项目的 API 模式默认使用 **GPTsAPI** 作为第三方中转服务（third-party relay API），调用其 `gpt-image-2-plus` image-edit 接口。GPTsAPI 不是 OpenAI 官方 API，而是一个示例 provider，用于演示图生图链路。
+
+如果你要使用 **OpenAI 官方 Images API**，需要修改 `app/api/generate-report/route.ts`。OpenAI 官方 API 与当前 GPTsAPI 中转接口在请求路径、参数格式、返回结构和轮询方式上不完全一致，因此不能只替换 `GPTSAPI_BASE_URL`。
+
+后续如需通用化 provider，可将环境变量改为 `IMAGE_API_PROVIDER`、`IMAGE_API_KEY`、`IMAGE_API_BASE_URL`、`IMAGE_API_MODEL`，并同步修改代码读取逻辑。
 
 ## Cloudflare R2 配置说明
 
